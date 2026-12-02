@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "modules": {
+    "quotation": {
+      "sandboxVersion": "0.20.6",
+      "stableVersion": null,
+      "versions": {
+        "0.20.6": {
+          "manifest": "quotation/0.20.6/module-manifest.json",
+          "status": "sandbox-candidate",
+          "packageHash": "4e577f626a01457209c9520a2ccadeb7a48266a889cf77edde2f46ea00ad4d25"
+        }
+      },
+      "sandboxHistory": [],
+      "label": "AI 報價中心",
+      "minCoreVersion": "v28.10.66"
+    },
+    "assistant": {
+      "sandboxVersion": "0.7.2",
+      "stableVersion": null,
+      "versions": {
+        "0.7.2": {
+          "manifest": "assistant/0.7.2/module-manifest.json",
+          "status": "sandbox-candidate",
+          "packageHash": "0b87850ff92ad4e8a5ce3750ca2ccf1f1f0618c791e43b61a82d07aa0eaffa88"
+        }
+      },
+      "sandboxHistory": [],
+      "label": "AI 操作助手",
+      "minCoreVersion": "v28.10.58"
+    },
+    "quantity": {
+      "sandboxVersion": "2.1.0-alpha.10",
+      "stableVersion": null,
+      "versions": {
+        "2.1.0-alpha.10": {
+          "manifest": "quantity/2.1.0-alpha.10/module-manifest.json",
+          "status": "sandbox-candidate",
+          "packageHash": "8bea5bb5d5bf57b88af8d12818762c552911faa413bab766576d2e72dc7fd077"
+        }
+      },
+      "sandboxHistory": [],
+      "label": "3D 算量引擎",
+      "minCoreVersion": "v28.10.58"
+    },
+    "identity": {
+      "sandboxVersion": "0.1.0-alpha.33",
+      "stableVersion": null,
+      "versions": {
+        "0.1.0-alpha.33": {
+          "manifest": "identity/0.1.0-alpha.33/module-manifest.json",
+          "packageHash": "15dfafe9bbd30affd8a047dceb266c148294bbc55fb19b0b936ca1d63fb113c9"
+        }
+      },
+      "sandboxHistory": [],
+      "label": "人員與權限",
+      "minCoreVersion": "v29.0.0"
+    },
+    "workforce": {
+      "sandboxVersion": "0.1.0-alpha.41",
+      "stableVersion": null,
+      "versions": {
+        "0.1.0-alpha.41": {
+          "manifest": "workforce/0.1.0-alpha.41/module-manifest.json",
+          "status": "sandbox-candidate",
+          "packageHash": "bcb753396fd53d725d5dc8e188e2c96bfde0e59808b2436f70b2b467c9ebe3f1"
+        }
+      },
+      "sandboxHistory": [],
+      "label": "進度與報表",
+      "minCoreVersion": "v29.0.0"
+    }
+  }
+}
