@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-11-30T00:00:00.000Z",
+  "package": {
+    "schemaVersion": 2,
+    "module": "identity",
+    "version": "0.1.0-alpha.33",
+    "minCoreVersion": "v29.0.0",
+    "dependencies": [],
+    "files": [
+      {
+        "path": "entry.mjs",
+        "bytes": 337,
+        "sha256": "155c9f7724fff16f0ccf1b9f332f190bc65db78384ee22b41fd16a396f12aec2"
+      },
+      {
+        "path": "identity.core.mjs",
+        "bytes": 18187,
+        "sha256": "2860f5696cd74c972fcd1125f0ce54a9f1c630d9fe1af370df4960aa3f4d3e87"
+      },
+      {
+        "path": "module-manifest.json",
+        "bytes": 305,
+        "sha256": "07b940f49fb25229a371c2960f07bf2b59b657f6114de91c12025c26eb799baf"
+      },
+      {
+        "path": "shared/dom.mjs",
+        "bytes": 9924,
+        "sha256": "4225ad5b12fd1f1f5df7c8bb89f6f62c3be64621aa3c3a14ec3407c418063149"
+      }
+    ],
+    "contract": {
+      "environment": "sandbox",
+      "apiVersion": 1,
+      "maxCoreVersion": "v29.0.0",
+      "activation": "next-login",
+      "backend": {
+        "identityApi": 1,
+        "schemaRevision": 15,
+        "capabilities": [
+          "module-contract-v2"
+        ]
+      }
+    }
+  },
+  "packageHash": "15dfafe9bbd30affd8a047dceb266c148294bbc55fb19b0b936ca1d63fb113c9"
+}
