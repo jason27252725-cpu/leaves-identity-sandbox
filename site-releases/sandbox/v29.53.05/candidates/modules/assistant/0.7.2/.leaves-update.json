@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-11-29T00:00:00.000Z",
+  "package": {
+    "schemaVersion": 1,
+    "module": "assistant",
+    "version": "0.7.2",
+    "minCoreVersion": "v28.10.58",
+    "dependencies": [],
+    "files": [
+      {
+        "path": "assistant.css",
+        "bytes": 6388,
+        "sha256": "9f58b1afb86df201f353fef891d39a6c4daeec186097528a8843bd33b6fb5cda"
+      },
+      {
+        "path": "assistant.module.js",
+        "bytes": 111136,
+        "sha256": "bc07fb933de4ac76be38a938c03eec47acda49f8ce3267cbcf39d20a0d8384a8"
+      },
+      {
+        "path": "module-manifest.json",
+        "bytes": 1074,
+        "sha256": "2295f7afd68e076cd0608e23d8f68a625558df6bec0b99baa02b007dff6c9a56"
+      }
+    ]
+  },
+  "packageHash": "0b87850ff92ad4e8a5ce3750ca2ccf1f1f0618c791e43b61a82d07aa0eaffa88"
+}
