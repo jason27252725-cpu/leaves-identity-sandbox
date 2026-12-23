@@ -11,6 +11,12 @@ run-name: "Sandbox 100004 | ${{ inputs.scope }} | check only, no publication"
         options:
           - metadata
           - sandbox-write-check
+          - handoff-check
+      receipt:
+        description: 'Test receipt digest (handoff-check only)'
+        type: string
+        required: false
+        default: ''
 permissions: {}
 concurrency:
   group: leaves-sandbox-preflight-only
@@ -39,6 +45,7 @@ jobs:
                        /^[0-9a-f]{40}$/.test(sha) && e.GITHUB_WORKFLOW_SHA === sha, 'STOP_SOURCE')
           NODE
   inspect:
+    if: inputs.scope == 'metadata' || inputs.scope == 'sandbox-write-check'
     needs: origin
     permissions:
       contents: read
@@ -89,7 +96,7 @@ jobs:
           await head()
           const change = await read('commits/' + sha)
           requireMatch(change.sha === sha && change.parents?.length === 1 &&
-                       change.parents[0].sha === '65497dfa68d4a0a257a12190219eb7a124d2758d' &&
+                       change.parents[0].sha === 'a1e14ad80b090218b03359ebbcd40fce5c55a56c' &&
                        change.files?.length === 1 && change.files[0].filename === file &&
                        change.files[0].status === 'modified', 'STOP_CHANGE')
           const pointer = await read('contents/site-publishing/current.json?ref=' + sha)
@@ -264,4 +271,90 @@ jobs:
             console.log(reasons.includes(err?.message)?err.message:'STOP_UNCONFIRMED')
             process.exitCode=1
           }
+          NODE
+  handoff:
+    name: Sandbox synthetic receipt sb-check-73-100004-s41-01
+    needs: origin
+    if: inputs.scope == 'handoff-check'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    environment:
+      name: leaves-sandbox-publisher
+      deployment: false
+    steps:
+      - name: Recheck origin, public IDs and unchanged sandbox pointer
+        env:
+          SANDBOX_READ: ${{ github.token }}
+          LEAVES_SANDBOX_BINDING: ${{ vars.LEAVES_SANDBOX_BINDING }}
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const e = process.env
+          const requireMatch = (ok, code) => { if (!ok) throw Error(code) }
+          const repo = 'jason27252725-cpu/leaves-identity-sandbox'
+          const file = '.github/workflows/leaves-sandbox-app-check.yml'
+          const sha = e.GITHUB_SHA
+          requireMatch(e.GITHUB_SERVER_URL === 'https://github.com' && e.GITHUB_REPOSITORY === repo &&
+                       e.GITHUB_REPOSITORY_ID === '1439891608' && e.GITHUB_REPOSITORY_OWNER_ID === '250059375', 'STOP_REPO')
+          requireMatch(e.GITHUB_ACTOR_ID === '250059375' && e.GITHUB_ACTOR === 'jason27252725-cpu' &&
+                       e.GITHUB_TRIGGERING_ACTOR === e.GITHUB_ACTOR, 'STOP_ACTOR')
+          requireMatch(e.GITHUB_EVENT_NAME === 'workflow_dispatch' && e.GITHUB_RUN_ATTEMPT === '1', 'STOP_EVENT')
+          requireMatch(e.GITHUB_REF_TYPE === 'branch' && e.GITHUB_REF === 'refs/heads/main' &&
+                       e.GITHUB_WORKFLOW_REF === repo + '/' + file + '@refs/heads/main' &&
+                       /^[0-9a-f]{40}$/.test(sha) && e.GITHUB_WORKFLOW_SHA === sha, 'STOP_SOURCE')
+          const expected = {"repository_id":1439891608,"environment_id":31826241560,"app_id":6355431,"installation_id":196359541}
+          let binding
+          try { binding = JSON.parse(e.LEAVES_SANDBOX_BINDING) } catch { throw Error('STOP_BINDING') }
+          requireMatch(binding && Object.keys(binding).length === Object.keys(expected).length &&
+                       Object.keys(expected).every(k => binding[k] === expected[k]), 'STOP_BINDING')
+          requireMatch(!!e.SANDBOX_READ, 'STOP_MISSING_READER')
+          const read = async path => {
+            const response = await fetch('https://api.github.com/repos/' + repo + '/' + path, {
+              method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10000),
+              headers: { Authorization: 'Bearer ' + e.SANDBOX_READ, Accept: 'application/vnd.github+json', 'User-Agent': 'leaves-sandbox-preflight' }
+            })
+            requireMatch(response.status === 200 && !response.headers.get('link'), 'STOP_READ_' + response.status + (response.headers.get('link') ? '_PAGINATION' : ''))
+            return await response.json()
+          }
+          const head = async () => {
+            const ref = await read('git/ref/heads/main')
+            requireMatch(ref.ref === 'refs/heads/main' && ref.object?.type === 'commit' && ref.object.sha === sha, 'STOP_HEAD')
+          }
+          await head()
+          const change = await read('commits/' + sha)
+          requireMatch(change.sha === sha && change.parents?.length === 1 &&
+                       change.parents[0].sha === 'a1e14ad80b090218b03359ebbcd40fce5c55a56c' &&
+                       change.files?.length === 1 && change.files[0].filename === file &&
+                       change.files[0].status === 'modified', 'STOP_CHANGE')
+          const pointer = await read('contents/site-publishing/current.json?ref=' + sha)
+          requireMatch(pointer.type === 'file' && pointer.path === 'site-publishing/current.json' &&
+                       pointer.sha === '9918cf8f02bb0d1b90f44832d038e1dcc239249e' && pointer.encoding === 'base64', 'STOP_POINTER')
+          const current = JSON.parse(Buffer.from(pointer.content,'base64').toString('utf8'))
+          requireMatch(current.environment === 'sandbox' && current.releaseId === 'v29.53.05-auto.100004' &&
+                       current.entry === 'site-releases/sandbox/v29.53.05-auto.100004/candidates/core/index.html' &&
+                       current.manifestHash === 'be1455ebf2d6b6838a533d1131cf80f9b2b2ea79ceafd85a1fe76dbbca018153', 'STOP_BASELINE')
+          await head()
+          console.log('SOURCE_OK | HANDOFF_TEST | NO_PUBLISH')
+          NODE
+      - name: Verify fixed test instruction and report receipt
+        shell: bash
+        env:
+          TEST_RECEIPT: ${{ inputs.receipt }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {createHash} from 'node:crypto'
+          import {appendFileSync} from 'node:fs'
+          const e=process.env
+          const instruction='{"v":1,"job":"sb-check-73-100004-s41-01","project":"gjeenpvcvcmfnwlvmriv","site":"sandbox","release":"v29.53.05-auto.100004","revision":73,"operation":"receipt-only","parent":"a1e14ad80b090218b03359ebbcd40fce5c55a56c"}'
+          const digest=createHash('sha256').update(instruction).digest('hex')
+          if(digest!=='5ca0c88d9df972b5d1f992bdae50d18650dc4c32e5ba2a62f99cd3f95b37e692'||
+             e.TEST_RECEIPT!==digest||!/^[1-9][0-9]{1,19}$/.test(e.GITHUB_RUN_ID)||
+             e.GITHUB_RUN_ATTEMPT!=='1'||e.GITHUB_EVENT_NAME!=='workflow_dispatch')throw Error('STOP_CHECK')
+          const summary=['### Sandbox 100004 · Synthetic receipt only','',
+            'Job: sb-check-73-100004-s41-01', 'Receipt: checked:'+e.GITHUB_RUN_ID+':'+digest,
+            'Workflow commit: '+e.GITHUB_SHA, 'No Git content write or site switch. Database confirmation is separate.','']
+          appendFileSync(e.GITHUB_STEP_SUMMARY,summary.join('\n\n'))
+          console.log('SYNTHETIC_RECEIPT_OK | NO_PUBLISH')
           NODE
