@@ -426,7 +426,7 @@ jobs:
           await head()
           const change = await read('commits/' + sha)
           requireMatch(change.sha === sha && change.parents?.length === 1 &&
-                       change.parents[0].sha === '5aef0ab4c11042bdd49bfbcd912e5cdbc8e97b0d' &&
+                       change.parents[0].sha === '349f133b5ec07028adcc45cdf76825c40f4d244d' &&
                        change.files?.length === 1 && change.files[0].filename === file &&
                        change.files[0].status === 'modified', 'STOP_CHANGE')
           const pointer = await read('contents/site-publishing/current.json?ref=' + sha)
@@ -473,7 +473,7 @@ jobs:
             const key=keys.find(k=>k.kid===h.kid&&k.kty==='RSA')
             ok(key&&verify('RSA-SHA256',Buffer.from(parts[0]+'.'+parts[1]),createPublicKey({key,format:'jwk'}),Buffer.from(parts[2],'base64url')))
             const c=decode(parts[1]), now=Math.floor(Date.now()/1000)
-            const expected={iss:issuer,aud,sub:'repo:'+repo+':environment:'+env,environment:env,repository:repo,repository_id:'1439891608',repository_owner_id:'250059375',actor_id:'250059375',actor:e.GITHUB_ACTOR,ref:'refs/heads/main',sha:e.GITHUB_SHA,workflow_sha:e.GITHUB_SHA,workflow_ref:e.GITHUB_WORKFLOW_REF,run_id:run,run_attempt:'1',event_name:'workflow_dispatch',runner_environment:'github-hosted'}
+            const expected={iss:issuer,aud,sub:'repo:jason27252725-cpu@250059375/leaves-identity-sandbox@1439891608:environment:'+env,environment:env,repository:repo,repository_id:'1439891608',repository_owner_id:'250059375',actor_id:'250059375',actor:e.GITHUB_ACTOR,ref:'refs/heads/main',sha:e.GITHUB_SHA,workflow_sha:e.GITHUB_SHA,workflow_ref:e.GITHUB_WORKFLOW_REF,run_id:run,run_attempt:'1',event_name:'workflow_dispatch',runner_environment:'github-hosted'}
             stage='CLAIMS'
             for(const [k,v] of Object.entries(expected))if(c[k]!==v){stage='CLAIM_'+k;throw Error('stop')}
             stage='TIMING'
