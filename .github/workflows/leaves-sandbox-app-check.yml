@@ -11,12 +11,7 @@ run-name: "Sandbox 100004 | ${{ inputs.scope }} | check only, no publication"
         options:
           - metadata
           - sandbox-write-check
-          - handoff-check
-      receipt:
-        description: 'Test receipt digest (handoff-check only)'
-        type: string
-        required: false
-        default: ''
+          - auto-receipt-only
 permissions: {}
 concurrency:
   group: leaves-sandbox-preflight-only
@@ -96,7 +91,7 @@ jobs:
           await head()
           const change = await read('commits/' + sha)
           requireMatch(change.sha === sha && change.parents?.length === 1 &&
-                       change.parents[0].sha === 'a1e14ad80b090218b03359ebbcd40fce5c55a56c' &&
+                       change.parents[0].sha === '564a6834dd818bcb627493c0f8c0284ffa57acaa' &&
                        change.files?.length === 1 && change.files[0].filename === file &&
                        change.files[0].status === 'modified', 'STOP_CHANGE')
           const pointer = await read('contents/site-publishing/current.json?ref=' + sha)
@@ -272,14 +267,15 @@ jobs:
             process.exitCode=1
           }
           NODE
-  handoff:
-    name: Sandbox synthetic receipt sb-check-73-100004-s41-01
+  receive:
+    name: Sandbox automatic receipt only
     needs: origin
-    if: inputs.scope == 'handoff-check'
+    if: inputs.scope == 'auto-receipt-only'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
       contents: read
+      id-token: write
     environment:
       name: leaves-sandbox-publisher
       deployment: false
@@ -325,7 +321,7 @@ jobs:
           await head()
           const change = await read('commits/' + sha)
           requireMatch(change.sha === sha && change.parents?.length === 1 &&
-                       change.parents[0].sha === 'a1e14ad80b090218b03359ebbcd40fce5c55a56c' &&
+                       change.parents[0].sha === '564a6834dd818bcb627493c0f8c0284ffa57acaa' &&
                        change.files?.length === 1 && change.files[0].filename === file &&
                        change.files[0].status === 'modified', 'STOP_CHANGE')
           const pointer = await read('contents/site-publishing/current.json?ref=' + sha)
@@ -338,23 +334,45 @@ jobs:
           await head()
           console.log('SOURCE_OK | HANDOFF_TEST | NO_PUBLISH')
           NODE
-      - name: Verify fixed test instruction and report receipt
+      - name: Collect fixed probe and return acknowledgment
         shell: bash
-        env:
-          TEST_RECEIPT: ${{ inputs.receipt }}
         run: |
           node --input-type=module <<'NODE'
-          import {createHash} from 'node:crypto'
           import {appendFileSync} from 'node:fs'
-          const e=process.env
-          const instruction='{"v":1,"job":"sb-check-73-100004-s41-01","project":"gjeenpvcvcmfnwlvmriv","site":"sandbox","release":"v29.53.05-auto.100004","revision":73,"operation":"receipt-only","parent":"a1e14ad80b090218b03359ebbcd40fce5c55a56c"}'
-          const digest=createHash('sha256').update(instruction).digest('hex')
-          if(digest!=='5ca0c88d9df972b5d1f992bdae50d18650dc4c32e5ba2a62f99cd3f95b37e692'||
-             e.TEST_RECEIPT!==digest||!/^[1-9][0-9]{1,19}$/.test(e.GITHUB_RUN_ID)||
-             e.GITHUB_RUN_ATTEMPT!=='1'||e.GITHUB_EVENT_NAME!=='workflow_dispatch')throw Error('STOP_CHECK')
-          const summary=['### Sandbox 100004 · Synthetic receipt only','',
-            'Job: sb-check-73-100004-s41-01', 'Receipt: checked:'+e.GITHUB_RUN_ID+':'+digest,
-            'Workflow commit: '+e.GITHUB_SHA, 'No Git content write or site switch. Database confirmation is separate.','']
-          appendFileSync(e.GITHUB_STEP_SUMMARY,summary.join('\n\n'))
-          console.log('SYNTHETIC_RECEIPT_OK | NO_PUBLISH')
+          import {createHash} from 'node:crypto'
+          // Executed inside the GitHub job only after the protected environment accepts the run.
+          export async function receive(e,send,hash,sleep,summary){
+           const audience='https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-sandbox-receipt-probe/worker'
+           const expected={job:'sb-check-73-100004-s44-01',kind:'receipt-only',site:'sandbox',release:'v29.53.05-auto.100004',revision:73,parent:'564a6834dd818bcb627493c0f8c0284ffa57acaa',head:e.GITHUB_SHA}
+           const digest=hash(JSON.stringify(expected))
+           const must=v=>{if(!v)throw Error('HOLD')}
+           must(/^[1-9][0-9]{1,18}$/.test(e.GITHUB_RUN_ID)&&e.GITHUB_RUN_ATTEMPT==='1'&&/^[a-f0-9]{40}$/.test(e.GITHUB_SHA)&&e.GITHUB_SHA!==expected.parent)
+           const target=new URL(e.ACTIONS_ID_TOKEN_REQUEST_URL)
+           must(target.protocol==='https:'&&target.hostname.endsWith('.actions.githubusercontent.com')&&e.ACTIONS_ID_TOKEN_REQUEST_TOKEN)
+           target.searchParams.set('audience',audience)
+           const res=await send(target.href,{redirect:'error',signal:AbortSignal.timeout(9000),headers:{Authorization:'Bearer '+e.ACTIONS_ID_TOKEN_REQUEST_TOKEN}})
+           must(res.ok)
+           const {value}=await res.json();must(typeof value==='string'&&value.length>0)
+           async function post(obj){
+            const r=await send(audience,{method:'POST',redirect:'error',signal:AbortSignal.timeout(7000),headers:{Authorization:'Bearer '+value,'Content-Type':'application/json'},body:JSON.stringify(obj)})
+            must(r.status===200)
+            return await r.json()
+           }
+           for(let i=0;i<15;i++){
+            const item=await post({action:'take'})
+            if(item.task===null){await sleep(3000);continue}
+            must(item.digest===digest&&JSON.stringify(item.task)===JSON.stringify(expected))
+            const ack='checked:'+e.GITHUB_RUN_ID+':'+digest
+            const result=await post({action:'receipt',job:expected.job,ack})
+            must(result.job===expected.job&&result.ack===ack)
+            summary('Receipt only · no publication\n\n'+expected.job+'\n\n'+ack+'\n')
+            return
+           }
+           throw Error('NO_TASK_RECEIVED')
+          }
+          
+          try{
+           await receive(process.env,fetch,s=>createHash('sha256').update(s).digest('hex'),
+            ms=>new Promise(f=>setTimeout(f,ms)),s=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,s))
+          }catch{console.error('RECEIPT_NOT_CONFIRMED');process.exitCode=1}
           NODE
