@@ -1,6 +1,16 @@
-name: LEAVES sandbox App identity check only
+name: LEAVES sandbox App scope check
+run-name: "Sandbox 100004 | ${{ inputs.scope }} | check only, no publication"
 'on':
   workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Check only. No website or Git content changes.'
+        type: choice
+        required: true
+        default: metadata
+        options:
+          - metadata
+          - sandbox-write-check
 permissions: {}
 concurrency:
   group: leaves-sandbox-preflight-only
@@ -79,7 +89,7 @@ jobs:
           await head()
           const change = await read('commits/' + sha)
           requireMatch(change.sha === sha && change.parents?.length === 1 &&
-                       change.parents[0].sha === '814354fffcffc7b506ae359d0976a0e656df5d5c' &&
+                       change.parents[0].sha === '65497dfa68d4a0a257a12190219eb7a124d2758d' &&
                        change.files?.length === 1 && change.files[0].filename === file &&
                        change.files[0].status === 'modified', 'STOP_CHANGE')
           const pointer = await read('contents/site-publishing/current.json?ref=' + sha)
@@ -92,10 +102,11 @@ jobs:
           await head()
           console.log('SOURCE_OK | APP_CHECK_PENDING | NO_PUBLISH')
           NODE
-      - name: Check App identity and repository scope without content access
+      - name: Verify App scope and revoke temporary grants without publishing
         shell: bash
         env:
           LEAVES_SANDBOX_BINDING: ${{ vars.LEAVES_SANDBOX_BINDING }}
+          CHECK_MODE: ${{ inputs.scope }}
           LEAVES_SANDBOX_APP_PEM: ${{ secrets.LEAVES_SANDBOX_APP_PEM }}
         run: |
           node --input-type=module <<'NODE'
@@ -123,20 +134,25 @@ jobs:
           const login='jason27252725-cpu'
           const slug='leaves-sandbox-publisher'
           const appPath='/app/installations/'+expected.installation_id
+          const headPath='/repos/'+repo+'/git/ref/heads/main'
+          const guardPath='/repos/'+repo+'/git/ref/heads/leaves-sandbox-guard-v1'
           const allowed=new Map([
+            [headPath,'GET'], [guardPath,'GET'],
             ['/app','GET'], ['/app/installations?per_page=2','GET'], [appPath,'GET'],
             [appPath+'/access_tokens','POST'], ['/installation/repositories?per_page=2','GET'],
             ['/installation/token','DELETE']
           ])
-          const request=async(path,bearer)=>{
+          const request=async(path,bearer,writer=false)=>{
             const method=allowed.get(path)
             requireMatch(method && typeof bearer==='string' && bearer.length>0,'STOP_REQUEST')
             return fetch('https://api.github.com'+path,{
               method, redirect:'error', signal:AbortSignal.timeout(8000),
               headers:{Accept:'application/vnd.github+json','User-Agent':'leaves-sandbox-app-check',
                 'Content-Type':'application/json',Authorization:'Bearer '+bearer},
-              // Deliberately no repository selector. Confirm the *whole* installation.
-              ...(method==='POST'?{body:JSON.stringify({permissions:{metadata:'read'}})}:{})
+              // First prove the entire installation. Limit the optional second grant by numeric ID.
+              ...(method==='POST'?{body:JSON.stringify(writer
+                ? {repository_ids:[expected.repository_id],permissions:{contents:'write',metadata:'read'}}
+                : {permissions:{metadata:'read'}})}:{})
             })
           }
           const readOne=async(path,auth)=>{
@@ -173,6 +189,37 @@ jobs:
             requireMatch(matches(i)&&i.updated_at===all[0].updated_at,'STOP_INSTALL')
             return i.updated_at
           }
+          async function inspectWriter(jwt,initial){
+            let temporary
+            try {
+              const issued=await request(appPath+'/access_tokens',jwt,true)
+              requireMatch(issued.status===201,'STOP_ISSUE_UNKNOWN')
+              const grant=await issued.json()
+              requireMatch(typeof grant?.token==='string'&&grant.token.length>0,'STOP_ISSUE_UNKNOWN')
+              temporary=grant.token
+              const remaining=Date.parse(grant.expires_at)-Date.now()
+              requireMatch(remaining>60000 && remaining<=3660000 &&
+                same(grant.permissions,{metadata:'read',contents:'write'}) &&
+                grant.repository_selection==='selected','STOP_PERMISSION')
+              const access=await readOne('/installation/repositories?per_page=2',temporary)
+              const r=access?.repositories?.[0]
+              requireMatch(access?.total_count===1&&Array.isArray(access.repositories)&&access.repositories.length===1&&
+                r?.id===expected.repository_id&&r.full_name===repo&&r.owner?.id===account&&
+                r.default_branch==='main'&&r.archived===false&&r.disabled===false,'STOP_SCOPE')
+              requireMatch(await confirmInstall(jwt)===initial,'STOP_CHANGED')
+              const guard=await readOne(guardPath,temporary)
+              const head=await readOne(headPath,temporary)
+              requireMatch(guard.ref==='refs/heads/leaves-sandbox-guard-v1'&&guard.object?.type==='commit'&&
+                guard.object.sha==='5c0937cef889909e2ba94fd86fcbcccc7cf6b6bf'&&
+                head.ref==='refs/heads/main'&&head.object?.type==='commit'&&head.object.sha===sha,'STOP_CHANGED')
+            } finally {
+              if(temporary){
+                const revoked=await request('/installation/token',temporary).catch(()=>null)
+                temporary=undefined
+                requireMatch(revoked?.status===204,'STOP_REVOKE_UNKNOWN')
+              }
+            }
+          }
           async function check(jwt){
             const a=await readOne('/app',jwt)
             requireMatch(a?.id===expected.app_id&&a.slug===slug&&a.owner?.id===account&&
@@ -200,10 +247,16 @@ jobs:
               }
             }
             requireMatch(await confirmInstall(jwt)===initial,'STOP_CHANGED')
+            if(e.CHECK_MODE==='sandbox-write-check'){
+              await inspectWriter(jwt,initial)
+              requireMatch(await confirmInstall(jwt)===initial,'STOP_CHANGED')
+            }
           }
           // Only fixed diagnostics may reach log output. Never relay errors or returned data.
           try {
+            requireMatch(['metadata','sandbox-write-check'].includes(e.CHECK_MODE),'STOP_SCOPE')
             await check(signedIdentity())
+            if(e.CHECK_MODE==='sandbox-write-check')console.log('SANDBOX_CONTENTS_WRITE_SCOPE_VERIFIED | TWO_REFS_READ | GRANT_REVOKED | NO_GIT_WRITE')
             console.log('PINNED_SIGNER_VERIFIED | APP_SCOPE_VERIFIED | METADATA_TOKEN_REVOKED | NO_PUBLISH')
           }catch(err){
             const reasons=['STOP_SIGNER','STOP_SIGNER_MISMATCH','STOP_APP','STOP_INSTALL','STOP_PERMISSION','STOP_SCOPE',
