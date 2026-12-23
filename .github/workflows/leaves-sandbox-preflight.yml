@@ -30,14 +30,17 @@ jobs:
           NODE
   inspect:
     needs: origin
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     environment:
       name: leaves-sandbox-publisher
       deployment: false
     steps:
-      - name: Recheck origin, public IDs and unchanged sandbox pointer
+      - name: Check the independent sandbox recovery source and disabled writer rule
         env:
+          SANDBOX_READ: ${{ github.token }}
           LEAVES_SANDBOX_BINDING: ${{ vars.LEAVES_SANDBOX_BINDING }}
         shell: bash
         run: |
@@ -60,10 +63,11 @@ jobs:
           try { binding = JSON.parse(e.LEAVES_SANDBOX_BINDING) } catch { throw Error('STOP_BINDING') }
           requireMatch(binding && Object.keys(binding).length === Object.keys(expected).length &&
                        Object.keys(expected).every(k => binding[k] === expected[k]), 'STOP_BINDING')
+          requireMatch(!!e.SANDBOX_READ,'STOP_READER')
           const read = async path => {
             const response = await fetch('https://api.github.com/repos/' + repo + '/' + path, {
               method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10000),
-              headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'leaves-sandbox-preflight' }
+              headers: { Authorization: 'Bearer ' + e.SANDBOX_READ, Accept: 'application/vnd.github+json', 'User-Agent': 'leaves-sandbox-preflight' }
             })
             requireMatch(response.status === 200 && !response.headers.get('link'), 'STOP_UNCONFIRMED')
             return await response.json()
@@ -75,9 +79,9 @@ jobs:
           await head()
           const change = await read('commits/' + sha)
           requireMatch(change.sha === sha && change.parents?.length === 1 &&
-                       change.parents[0].sha === 'cdf9a0a31c179f4f9b3cffafe3f8edab919f0246' &&
+                       change.parents[0].sha === 'e056da760e44c2027c202fca87d7847e7e0716a4' &&
                        change.files?.length === 1 && change.files[0].filename === file &&
-                       change.files[0].status === 'added', 'STOP_CHANGE')
+                       change.files[0].status === 'modified', 'STOP_CHANGE')
           const pointer = await read('contents/site-publishing/current.json?ref=' + sha)
           requireMatch(pointer.type === 'file' && pointer.path === 'site-publishing/current.json' &&
                        pointer.sha === '9918cf8f02bb0d1b90f44832d038e1dcc239249e' && pointer.encoding === 'base64', 'STOP_POINTER')
@@ -85,6 +89,79 @@ jobs:
           requireMatch(current.environment === 'sandbox' && current.releaseId === 'v29.53.05-auto.100004' &&
                        current.entry === 'site-releases/sandbox/v29.53.05-auto.100004/candidates/core/index.html' &&
                        current.manifestHash === 'be1455ebf2d6b6838a533d1131cf80f9b2b2ea79ceafd85a1fe76dbbca018153', 'STOP_BASELINE')
+          // Validate the recovery source using only GitHub. No site load or write capability.
+          import { createHash } from 'node:crypto'
+          const guard = async () => {
+            const ref = await read('git/ref/heads/leaves-sandbox-guard-v1')
+            requireMatch(ref.ref === 'refs/heads/leaves-sandbox-guard-v1' && ref.object?.type === 'commit' &&
+                         ref.object.sha === '5c0937cef889909e2ba94fd86fcbcccc7cf6b6bf', 'STOP_GUARD')
+          }
+          await guard()
+          const tree = async (oid,recursive=false) => {
+            requireMatch(/^[0-9a-f]{40}$/.test(oid),'STOP_TREE_ID')
+            const t=await read('git/trees/'+oid+(recursive?'?recursive=1':''))
+            requireMatch(t.sha===oid && t.truncated===false && Array.isArray(t.tree),'STOP_PARTIAL')
+            return t.tree
+          }
+          const oid = (rows,path,type) => {
+            const matches=rows.filter(i=>i.path===path)
+            requireMatch(matches.length===1 && matches[0].type===type &&
+              matches[0].mode===(type==='tree'?'040000':'100644'),'STOP_PATH')
+            return matches[0].sha
+          }
+          const top = await tree(change.commit?.tree?.sha)
+          requireMatch(oid(top,'index.html','blob')==='12372f263400ef9c7dd00b7c97baa39ba5cd18f9','STOP_ROOT')
+          const channels = await tree(oid(top,'site-releases','tree'))
+          const sandbox = await tree(oid(channels,'sandbox','tree'))
+          requireMatch(!sandbox.some(v=>v.path==='v29.53.05-auto.100005'),'STOP_ALREADY_EXISTS')
+          const base = oid(sandbox,current.releaseId,'tree')
+          requireMatch(base==='98fa5f2629b412eb5ea5bf8b261b1b481dd7782e','STOP_TREE')
+          const rows = await tree(base,true)
+          const files = rows.filter(f=>f.type==='blob')
+          requireMatch(files.length===184 && new Set(files.map(f=>f.path)).size===184 &&
+                       rows.every(f=>f.type==='tree'||(f.type==='blob'&&f.mode==='100644')) &&
+                       oid(files,'candidates/core/index.html','blob')==='9a1ca023ef34002c13a414995669eecf45bb9f41' &&
+                       oid(files,'site-manifest.json','blob')==='e14f2100b129ecb63608c666517011f5d20bd1bc','STOP_CONTENT')
+          const doc = await read('contents/site-releases/sandbox/v29.53.05-auto.100004/site-manifest.json?ref='+sha)
+          requireMatch(doc.type==='file' && doc.sha===oid(files,'site-manifest.json','blob') &&
+                       doc.encoding==='base64','STOP_MANIFEST')
+          const bytes = Buffer.from(doc.content,'base64')
+          requireMatch(createHash('sha256').update(bytes).digest('hex')===current.manifestHash,'STOP_DIGEST')
+          const m=JSON.parse(bytes.toString('utf8'))
+          requireMatch(m.environment==='sandbox' && m.releaseId===current.releaseId && m.entry==='candidates/core/index.html' &&
+                       m.files?.length===178 && new Set(m.files.map(f=>f.path)).size===178 &&
+                       m.files.every(f=>files.some(b=>b.path===f.path && b.size===f.bytes)),'STOP_LIST')
           await head()
-          console.log('READ_ONLY_BASELINE_MATCH 100004 | NO_SIGNING | NO_PUBLISH')
+          console.log('BASE_100004_184_OK | TARGET_ABSENT | NO_PUBLISH')
+          // GraphQL exposes a typed optional field, which REST can omit. Null means unknown.
+          const query = `query SandboxRule {
+            repository(owner:"jason27252725-cpu",name:"leaves-identity-sandbox") {
+              databaseId nameWithOwner isFork
+              ruleset(databaseId:30287766,includeParents:false) {
+                databaseId name target enforcement updatedAt
+                rules(first:2) { totalCount nodes { type parameters {
+                  ... on UpdateParameters { updateAllowsFetchAndMerge }
+                } } }
+              }
+            }
+          }`
+          const result = await fetch('https://api.github.com/graphql',{
+            method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+            headers:{Authorization:'Bearer '+e.SANDBOX_READ,'Content-Type':'application/json','User-Agent':'leaves-sandbox-preflight'},
+            body:JSON.stringify({query})
+          })
+          requireMatch(result.status===200,'STOP_QUERY_HTTP')
+          const answer = await result.json()
+          requireMatch(!answer.errors,'STOP_QUERY_UNCONFIRMED')
+          const r = answer.data?.repository, w=r?.ruleset, u=w?.rules?.nodes
+          requireMatch(r?.databaseId===expected.repository_id && r.nameWithOwner===repo && r.isFork===false,'STOP_SOURCE_REPO')
+          requireMatch(w?.databaseId===30287766 && w.name==='LEAVES sandbox writer' && w.target==='BRANCH' &&
+                       w.enforcement==='DISABLED' && Math.floor(Date.parse(w.updatedAt)/1000)===1797997635 &&
+                       w.rules.totalCount===1 && Array.isArray(u) && u.length===1 && u[0]?.type==='UPDATE','STOP_RULE')
+          const exception = u[0].parameters?.updateAllowsFetchAndMerge
+          requireMatch(typeof exception==='boolean','STOP_RULE_PARAMETER_UNKNOWN')
+          requireMatch(exception===false,'STOP_SYNC_ALLOWED')
+          await guard()
+          await head()
+          console.log('SYNC_EXCEPTION_FALSE | RULE_STILL_DISABLED | NO_SIGNING | NO_PUBLISH')
           NODE
