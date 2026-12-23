@@ -1,0 +1,55 @@
+name: LEAVES sandbox step confirmation
+run-name: 'LEAVES sandbox ${{ inputs.phase }} | ${{ inputs.binding }}'
+'on':
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "One sandbox step. check-only cannot authorize any change."
+        required: true
+        type: choice
+        options: [check-only, register, activate, restore]
+        default: check-only
+      binding:
+        description: "Opaque, single-use 64-character commitment issued for this step. No private input."
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: leaves-sandbox-step-confirmation
+  cancel-in-progress: false
+jobs:
+  origin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Check sandbox request
+        shell: bash
+        env:
+          STEP_ID: ${{ inputs.phase }}
+          BINDING: ${{ inputs.binding }}
+        run: |
+          node --input-type=module <<'NODE'
+          const e=process.env
+          const repo='jason27252725-cpu/leaves-identity-sandbox'
+          if (e.GITHUB_SERVER_URL!=='https://github.com'||e.GITHUB_REPOSITORY!==repo||
+             e.GITHUB_REPOSITORY_ID!=='1439891608'||e.GITHUB_REPOSITORY_OWNER_ID!=='250059375'||
+             e.GITHUB_ACTOR_ID!=='250059375'||e.GITHUB_ACTOR!=='jason27252725-cpu'||
+             e.GITHUB_TRIGGERING_ACTOR!==e.GITHUB_ACTOR||e.GITHUB_REF_TYPE!=='branch'||
+             e.GITHUB_REF!=='refs/heads/main'||e.GITHUB_RUN_ATTEMPT!=='1'||
+             e.GITHUB_EVENT_NAME!=='workflow_dispatch'||e.GITHUB_WORKFLOW_SHA!==e.GITHUB_SHA||
+             e.GITHUB_WORKFLOW_REF!==repo+'/.github/workflows/leaves-sandbox-step-confirmation.yml@refs/heads/main'||
+             !/^[0-9a-f]{40}$/.test(e.GITHUB_SHA)||!/^[0-9a-f]{64}$/.test(e.BINDING)||
+             !['check-only','register','activate','restore'].includes(e.STEP_ID)) throw Error('HOLD')
+          NODE
+  confirmation:
+    needs: origin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment:
+      name: leaves-sandbox-publisher
+      deployment: false
+    steps:
+      - name: Record review only
+        shell: bash
+        run: |
+          printf '%s\n' 'ENVIRONMENT_REVIEW_COMPLETED | NO_DEPLOYMENT | NO_WRITES'
