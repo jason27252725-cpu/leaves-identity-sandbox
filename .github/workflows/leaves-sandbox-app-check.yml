@@ -79,7 +79,7 @@ jobs:
           await head()
           const change = await read('commits/' + sha)
           requireMatch(change.sha === sha && change.parents?.length === 1 &&
-                       change.parents[0].sha === '783401711a75ee5f636d8fe4c297cb8b0369a9d8' &&
+                       change.parents[0].sha === '0b75cc59ab4ac5665100ae2fa066b7553f387c4d' &&
                        change.files?.length === 1 && change.files[0].filename === file &&
                        change.files[0].status === 'modified', 'STOP_CHANGE')
           const pointer = await read('contents/site-publishing/current.json?ref=' + sha)
@@ -118,7 +118,7 @@ jobs:
           requireMatch(binding && Object.keys(binding).length === Object.keys(expected).length &&
                        Object.keys(expected).every(k => binding[k] === expected[k]), 'STOP_BINDING')
           import { isDeepStrictEqual as same } from 'node:util'
-          import { createPrivateKey, sign } from 'node:crypto'
+          import { createPrivateKey, createPublicKey, createHash, sign } from 'node:crypto'
           const account=250059375
           const login='jason27252725-cpu'
           const slug='leaves-sandbox-publisher'
@@ -149,6 +149,12 @@ jobs:
             let key
             try { key=createPrivateKey(e.LEAVES_SANDBOX_APP_PEM) }finally {delete e.LEAVES_SANDBOX_APP_PEM}
             requireMatch(key.asymmetricKeyType==='rsa','STOP_SIGNER')
+            // GitHub App fingerprint: SHA-256 of DER SubjectPublicKeyInfo, in padded Base64.
+            // Pin the hash of that ASCII text, without "SHA256:" or a trailing newline.
+            const spki=createPublicKey(key).export({type:'spki',format:'der'})
+            const fingerprint=createHash('sha256').update(spki).digest('base64')
+            const pin=createHash('sha256').update(fingerprint,'ascii').digest('hex')
+            requireMatch(pin==='fbd73cbce719afcaaa41d980f85ad71b1677ea8d99b9c0c3e408f07cb956435a','STOP_SIGNER_MISMATCH')
             const now=Math.floor(Date.now()/1000)
             const b64=v=>Buffer.from(JSON.stringify(v)).toString('base64url')
             const base=b64({alg:'RS256',typ:'JWT'})+'.'+b64({iat:now-60,exp:now+240,iss:String(expected.app_id)})
@@ -198,9 +204,9 @@ jobs:
           // Only fixed diagnostics may reach log output. Never relay errors or returned data.
           try {
             await check(signedIdentity())
-            console.log('APP_SCOPE_VERIFIED | METADATA_TOKEN_REVOKED | NO_PUBLISH')
+            console.log('PINNED_SIGNER_VERIFIED | APP_SCOPE_VERIFIED | METADATA_TOKEN_REVOKED | NO_PUBLISH')
           }catch(err){
-            const reasons=['STOP_SIGNER','STOP_APP','STOP_INSTALL','STOP_PERMISSION','STOP_SCOPE',
+            const reasons=['STOP_SIGNER','STOP_SIGNER_MISMATCH','STOP_APP','STOP_INSTALL','STOP_PERMISSION','STOP_SCOPE',
               'STOP_ISSUE_UNKNOWN','STOP_REVOKE_UNKNOWN','STOP_CHANGED','STOP_UNCONFIRMED']
             console.log(reasons.includes(err?.message)?err.message:'STOP_UNCONFIRMED')
             process.exitCode=1
