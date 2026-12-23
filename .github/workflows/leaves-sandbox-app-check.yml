@@ -79,7 +79,7 @@ jobs:
           await head()
           const change = await read('commits/' + sha)
           requireMatch(change.sha === sha && change.parents?.length === 1 &&
-                       change.parents[0].sha === '0b75cc59ab4ac5665100ae2fa066b7553f387c4d' &&
+                       change.parents[0].sha === '814354fffcffc7b506ae359d0976a0e656df5d5c' &&
                        change.files?.length === 1 && change.files[0].filename === file &&
                        change.files[0].status === 'modified', 'STOP_CHANGE')
           const pointer = await read('contents/site-publishing/current.json?ref=' + sha)
