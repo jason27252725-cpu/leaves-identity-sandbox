@@ -2,15 +2,17 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://jason27252725-cpu.github.io/leaves-identity-sandbox/site-releases/sandbox/v29.53.05-auto.100004/candidates/core/index.html; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>LEAVES｜沙盒舊作業查證</title>
 <style>body{background:#111;color:#eee;font:16px/1.5 system-ui;margin:1rem auto;max-width:1100px;padding:0 1rem}button{padding:.7rem 1rem;border:0;border-radius:.6rem;font:inherit}iframe{width:100%;height:68vh;border:1px solid #444}p{color:#ddd}</style>
-<h2>沙盒 100004 · 接續第 15 筆</h2>
-<p>在下方原沙盒登入。接續只使用已收件的 100005，不會重傳或切換網站。請先查證，再核准 GitHub 接續工作。</p>
-<button disabled>查證第 15 筆</button> <button id="resume" disabled>接續已收件的候選</button><p role="status">請保留原上傳瀏覽器的作業紀錄。</p><iframe title="原沙盒登入及工作區"></iframe>
+<h2>沙盒 100004 · 跨裝置接續第 15 筆</h2>
+<p>請在下方登入沙盒最高管理員，再按「查證第 15 筆」。核對成功後，才核准畫面指定的 GitHub 工作。接續只處理已收件的 100005，不會重傳或切換網站。</p>
+<button disabled>查證第 15 筆</button> <button id="resume" disabled>接續已收件的候選</button><p role="status">可在新裝置查回原作業。</p><iframe title="原沙盒登入及工作區"></iframe>
 <script type="module">
 const frame=document.querySelector('iframe'),btn=document.querySelector('button'),msg=document.querySelector('[role=status]'),base='/leaves-identity-sandbox/',src=location.origin+base+'site-releases/sandbox/v29.53.05-auto.100004/candidates/core/index.html'
 if(top===self&&location.href==='https://jason27252725-cpu.github.io'+base+'admin/sandbox-recovery.html'){
  frame.src=src
  btn.disabled=false
  const go=document.querySelector('#resume'),key='leaves:sandbox:updater:v29.53.05-auto.100005'
+ const expected={"phase":"stage","parent":"88ac8bbdcb16ac08b1bbb01ad9d48e95a5c66020","base":"be1455ebf2d6b6838a533d1131cf80f9b2b2ea79ceafd85a1fe76dbbca018153","target":"54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2","revision":73}
+ const match=o=>o&&Object.keys(o).length===5&&Object.entries(expected).every(([k,v])=>o[k]===v)
  let checked
  const assert=(ok,m)=>{if(!ok)throw Error(m)}
  function view(){
@@ -19,8 +21,15 @@ if(top===self&&location.href==='https://jason27252725-cpu.github.io'+base+'admin
   const api=w.leavesIdentityApp?.api
   assert(api?.person()?.role==='owner'&&api.can('technical.release'),'請先在下方登入沙盒最高管理員。')
   const raw=localStorage.getItem(key), old=JSON.parse(raw)
-  assert(old?.phase==='stage'&&old.parent==='88ac8bbdcb16ac08b1bbb01ad9d48e95a5c66020'&&old.revision===73&&old.target==='54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2'&&old.base==='be1455ebf2d6b6838a533d1131cf80f9b2b2ea79ceafd85a1fe76dbbca018153','請使用原本上傳第 15 筆的瀏覽器，其他作業不能接續。')
-  return {api,raw,old,epoch:api.epoch()}
+  assert(raw===null||match(old),'此裝置另有不同的作業紀錄，已保留。請勿清除或重送。')
+  return {api,raw,epoch:api.epoch()}
+ }
+ function restore(a,record){
+  assert(match(record),'查回的版本不符，未變更本機紀錄。')
+  const v=localStorage.getItem(key)
+  assert(v===a.raw,'原紀錄有異動，請重新查證。')
+  if(v===null)localStorage.setItem(key,JSON.stringify(record))
+  assert(match(JSON.parse(localStorage.getItem(key))),'瀏覽器未能確認本機紀錄。請只查證。')
  }
  async function check(send){
   btn.disabled=go.disabled=true
@@ -30,25 +39,25 @@ if(top===self&&location.href==='https://jason27252725-cpu.github.io'+base+'admin
     assert(lock,'原分頁仍在處理，請稍後再查。')
     const a=view()
     const same=()=>{const b=view();assert(a.api===b.api&&a.raw===b.raw&&a.epoch===b.epoch,'分頁狀態已變更，請重新查證。')}
-    const info=await a.api.publisher({action:'status',payload:{}},false)
+    const info=await a.api.publisher({action:'status',payload:{resumeFrom:15}},false)
     same()
-    assert(info.environment==='sandbox'&&info.job==='sb-only-73-100004-100005-54b9b64c-88ac8bbdcb16'&&info.route?.revision===73&&info.route?.releaseId==='v29.53.05-auto.100004'&&!info.routeMismatch&&!info.pending,'版本或原作業仍待確認，請勿重送。')
+    assert(info.environment==='sandbox'&&info.job==='sb-only-73-100004-100005-54b9b64c-88ac8bbdcb16'&&info.route?.revision===73&&info.route?.releaseId==='v29.53.05-auto.100004'&&info.routeMismatch===false&&info.pending===false&&match(info.recovery15),'版本或原作業仍待確認，請勿重送。')
     const done='候選已接上。回下方「管理工作區 → 正式版／沙盒」，選原檔 88ac8bbdcb16，驗證身分後按「只查原作業」。'
-    if(info.phase==='STAGED'){msg.textContent=done;return}
+    if(info.phase==='STAGED'){restore(a,info.recovery15);msg.textContent=done;return}
     assert(info.phase==='STAGE_PENDING'&&info.resume15===true&&info.resumeTicket?.mac,'原作業未符合接續條件，請勿重送。')
     if(!send){
      checked={...a,run:info.githubRun};go.disabled=false
-     msg.textContent='第 15 筆已收到，待接上沙盒。請核准 GitHub 工作 '+info.githubRun+'，等工作開始執行再按接續。'
+     msg.textContent='已從伺服器查回第 15 筆，尚未送出接續。請核准 GitHub 工作 '+info.githubRun+'，等工作開始執行再按接續。'
      return
     }
     assert(checked?.run===info.githubRun&&checked.api===a.api&&checked.epoch===a.epoch&&checked.raw===a.raw,'請重新查證。')
     if(!confirm('僅接續第 15 筆 100005 候選？不切換網站，不重新上傳。'))return
     same();checked=null
-    const r=await a.api.publisher({action:'resume-stage-15',payload:{old:a.old,ticket:info.resumeTicket,confirm:'RESUME_ONLY_15'}},true)
+    const r=await a.api.publisher({action:'resume-stage-15',payload:{ticket:info.resumeTicket,confirm:'RESUME_ONLY_15'}},true)
     same();assert(r?.resumed===true,'接續結果待查，請只查原作業。')
-    msg.textContent=done
+    restore(a,r.recovery15);msg.textContent=done
    })
-  }catch(e){msg.textContent=(e?.name==='Error'&&/^(請|分頁|原|版本|接續)/.test(e.message)?e.message:'尚未確認，請只查證，不要重送。')}
+  }catch(e){msg.textContent=e?.code==='RECHECK'?'請在下方重新登入沙盒最高管理員後再查證。':e?.code==='WAIT_APPROVAL'?'GitHub 尚未開始執行，請確認已核准後再查證。':e?.name==='QuotaExceededError'||e?.name==='SecurityError'?'瀏覽器無法存取作業紀錄。請勿重送。':(e?.name==='Error'&&/^(請|分頁|原|版本|接續|此裝置|查回|瀏覽器)/.test(e.message)?e.message:'尚未確認，請只查證，不要重送。')}
   finally{btn.disabled=false}
  }
  btn.onclick=()=>check(false);go.onclick=()=>check(true)
