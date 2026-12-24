@@ -4,7 +4,7 @@ run-name: "Sandbox 100004 | ${{ inputs.scope }} | sandbox only"
   workflow_dispatch:
     inputs:
       scope:
-        description: 'Resume signed #15 only. No file resubmission. Sandbox only.'
+        description: 'Activate staged 100005 from #18 only. Sandbox only. No upload.'
         type: choice
         required: true
         default: metadata
@@ -13,7 +13,7 @@ run-name: "Sandbox 100004 | ${{ inputs.scope }} | sandbox only"
           - sandbox-write-check
           - github-receipt-s50
           - verify-identity-100005
-          - resume-15-100005
+          - activate-18-100005
 permissions: {}
 concurrency:
   group: leaves-sandbox-preflight-only
@@ -374,7 +374,7 @@ jobs:
           NODE
 
   publish100005:
-    if: inputs.scope == 'resume-15-100005' || inputs.scope == 'verify-identity-100005'
+    if: inputs.scope == 'activate-18-100005' || inputs.scope == 'verify-identity-100005'
     needs: origin
     permissions:
       contents: read
@@ -426,7 +426,7 @@ jobs:
           await head()
           const change = await read('commits/' + sha)
           requireMatch(change.sha === sha && change.parents?.length === 1 &&
-                       change.parents[0].sha === '67317f6dcb9cfd74738ba4137f726927127e5c2e' &&
+                       change.parents[0].sha === 'e2759a9eb5820917825cbb7cd24701c280bdbeb5' &&
                        change.files?.length === 1 && change.files[0].filename === file &&
                        change.files[0].status === 'modified', 'STOP_CHANGE')
           const pointer = await read('contents/site-publishing/current.json?ref=' + sha)
@@ -482,7 +482,7 @@ jobs:
           }catch{console.error('STOP_'+stage);process.exitCode=1}
           NODE
       - name: Publish approved 100005 checklist to sandbox only and revoke grant
-        if: inputs.scope == 'resume-15-100005'
+        if: inputs.scope == 'activate-18-100005'
         shell: bash
         env:
           LEAVES_SANDBOX_BINDING: ${{ vars.LEAVES_SANDBOX_BINDING }}
@@ -598,7 +598,7 @@ jobs:
 
            const run=e.GITHUB_RUN_ID
            const audience='https://'+P.project+'.supabase.co/functions/v1/leaves-website-publisher/sandbox-100005'
-           ensure(e.CHECK_MODE==='resume-15-100005'&&e.GITHUB_RUN_ATTEMPT==='1'&&e.GITHUB_SHA===e.GITHUB_WORKFLOW_SHA&&
+           ensure(e.CHECK_MODE==='activate-18-100005'&&e.GITHUB_RUN_ATTEMPT==='1'&&e.GITHUB_SHA===e.GITHUB_WORKFLOW_SHA&&
             e.GITHUB_REPOSITORY===P.repo&&e.GITHUB_REF==='refs/heads/main'&&e.GITHUB_ACTOR_ID==='250059375'&&
             e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_ACTOR==='jason27252725-cpu'&&/^[0-9a-f]{40}$/.test(P.parent))
            const api='https://api.github.com/repos/'+P.repo+'/'
@@ -624,7 +624,15 @@ jobs:
             return createHash('sha1').update('tree '+b.length+'\0').update(b).digest('hex')
            }
            ensure(!meta.truncated&&hashTree(meta.tree)===rootId&&meta.tree.filter(x=>x.path==='site-releases').length===1)
-           const stagedId=hashTree(meta.tree.map(x=>x.path==='site-releases'?{...x,sha:'5712d4650b23a4c30bf05c5d27014d1de161b71e'}:x))
+           const approvedStage=await git('commits/e2759a9eb5820917825cbb7cd24701c280bdbeb5')
+           ensure(approvedStage.sha==='e2759a9eb5820917825cbb7cd24701c280bdbeb5'&&approvedStage.tree.sha==='334cf2a63cd9a1ee93fc6d56fc8d2932193fde8b'&&
+             approvedStage.parents.length===2&&approvedStage.parents[0].sha==='ee56b6ecb094a1c242a0f13baf2f360d0424e154'&&approvedStage.parents[1].sha==='a1590991fd54507fb867b7ba369ad8055ae5ecfa'&&approvedStage.message===P.job+' resume #15')
+           const currentTip=await git('commits/'+P.parent)
+           ensure(currentTip.sha===P.parent&&currentTip.parents.length===1&&currentTip.parents[0].sha===approvedStage.sha)
+           const priorRoot=await git('trees/'+approvedStage.tree.sha)
+           const keep=rows=>rows.filter(x=>x.path!=='.github').map(x=>[x.path,x.mode,x.type,x.sha])
+           ensure(!priorRoot.truncated&&hashTree(priorRoot.tree)===approvedStage.tree.sha&&eq(keep(meta.tree),keep(priorRoot.tree))&&meta.tree.some(x=>x.path==='site-releases'&&x.sha==='5712d4650b23a4c30bf05c5d27014d1de161b71e'))
+           const stagedId=rootId
  
 
 
@@ -711,8 +719,8 @@ jobs:
           function protectedJob({run,sha,git}){
            must(sha===P.parent&&/^[1-9][0-9]{1,19}$/.test(run))
            const repo=repository((path,method='GET',body)=>git(path,method,body),()=>{throw Error('NO_ISSUER')})
-           const receipts={'stage.claim':'96144cff250191e195eefbcd219c30c99d8855e9','stage.commit':'a1590991fd54507fb867b7ba369ad8055ae5ecfa'}
-           let pos=8,halt=false,pointer,nonce
+           const receipts={'stage.claim':'96144cff250191e195eefbcd219c30c99d8855e9','stage.commit':sha}
+           let pos=9,halt=false,pointer,nonce
            async function execute({digest,command:c}){
             must(!halt);halt=true // No retries if the issuer or Git reply is lost.
             must(H(JSON.stringify(c))===digest&&c.runner===run&&c.base===sha&&c.job===P.job&&c.repo===P.repo&&c.branch==='main')
@@ -725,32 +733,7 @@ jobs:
             const guard=stage?PIN.guard:receipts['stage.claim']
             const key=slot.split('.')[1]
             const branch=key==='guard'?PIN.branch:P.branch
-            if(pos===8){
-             const old='88ac8bbdcb16ac08b1bbb01ad9d48e95a5c66020'
-             must(slot==='stage.main'&&path==='refs/heads/main'&&method==='RESUME15'&&eq(b,{from:sha,guard:claim,stage:next,tree:PIN.staged,force:false}))
-             const [base,tip,prepared,signed,original]=await Promise.all([old,sha,next,claim,PIN.guard].map(id=>git('commits/'+id)))
-             must(base.sha===old&&base.tree.sha==='49b8db569156696a428d77a1ee99771b9c7d9a33'&&tip.sha===sha&&tip.parents.length===1&&tip.parents[0].sha==='67317f6dcb9cfd74738ba4137f726927127e5c2e'&&tip.tree.sha===PIN.root)
-             const ui=await git('commits/67317f6dcb9cfd74738ba4137f726927127e5c2e')
-             must(ui.sha==='67317f6dcb9cfd74738ba4137f726927127e5c2e'&&ui.parents.length===1&&ui.parents[0].sha==='c85d4a506788887c51e16a67e4b84720f03aef15'&&ui.tree.sha==='330567af156bb8c9907821f1b93471faf808eb4c')
-             const last=await git('commits/c85d4a506788887c51e16a67e4b84720f03aef15')
-             must(last.sha==='c85d4a506788887c51e16a67e4b84720f03aef15'&&last.tree.sha==='ae8e50940c8d61e8652d68407ad63e8fb51ad93c'&&last.parents.length===1&&last.parents[0].sha==='861e3f4dbcb96ab226c3f2cddefdbcaea3355fa7')
-             const priorUI=await git('commits/861e3f4dbcb96ab226c3f2cddefdbcaea3355fa7')
-             must(priorUI.sha==='861e3f4dbcb96ab226c3f2cddefdbcaea3355fa7'&&priorUI.tree.sha==='ea8ec16ec6c35204fca60f1fc87b08c1b044e5ef'&&priorUI.parents.length===1&&priorUI.parents[0].sha===old)
-             must(original.sha===PIN.guard&&original.tree.sha===PIN.guardTree&&signed.sha===claim&&signed.tree.sha===PIN.guardTree&&signed.parents.length===2&&signed.parents[0].sha===PIN.guard&&signed.parents[1].sha===next)
-             must(prepared.sha===next&&prepared.parents.length===1&&prepared.parents[0].sha===old&&prepared.tree.sha==='0ee640c091299915b3f9c86adb9d6b75688dddc3')
-             const verify=async()=>must(await repo.ref(P.branch)===sha&&await repo.ref(PIN.branch)===claim)
-             await verify()
-             const root=await git('trees','POST',{base_tree:PIN.root,tree:[{path:dir(P.next).slice(0,-1),type:'tree',mode:'040000',sha:P.nextTree}]})
-             must(root.sha===PIN.staged)
-             const merge=await git('commits','POST',{tree:PIN.staged,parents:[sha,next],message:P.job+' resume #15'})
-             must(merge.tree.sha===PIN.staged&&eq(merge.parents.map(x=>x.sha),[sha,next]))
-             const id=oid(merge.sha)
-             await verify();must(c.until>Date.now())
-             const moved=await git(path,'PATCH',{sha:id,force:false})
-             must(moved.ref===path&&moved.object.sha===id&&await repo.ref(P.branch)===id&&await repo.ref(PIN.branch)===claim)
-             receipts['stage.commit']=id
-             pos++;halt=false;return {sha:id}
-            }
+            must(!stage)
             const ref=key==='main'||key==='guard'
             must(!stage&&method===(ref?'PATCH':'POST'))
             let expected
@@ -900,13 +883,13 @@ jobs:
               }
             }
             requireMatch(await confirmInstall(jwt)===initial,'STOP_CHANGED')
-            if(e.CHECK_MODE==='resume-15-100005'){
+            if(e.CHECK_MODE==='activate-18-100005'){
               await inspectWriter(jwt,initial)
             }
           }
           // Only fixed diagnostics may reach log output. Never relay errors or returned data.
           try {
-            requireMatch(['resume-15-100005'].includes(e.CHECK_MODE),'STOP_SCOPE')
+            requireMatch(['activate-18-100005'].includes(e.CHECK_MODE),'STOP_SCOPE')
             await check(signedIdentity())
 
             console.log(JSON.stringify(gitReceipt));console.log('GIT_RECEIPTS_CONFIRMED | GRANT_REVOKED | CHECK_ROUTE_AND_PAGES_SEPARATELY')
