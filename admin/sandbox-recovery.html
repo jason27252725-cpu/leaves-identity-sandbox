@@ -2,8 +2,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://jason27252725-cpu.github.io/leaves-identity-sandbox/site-releases/sandbox/v29.53.05-auto.100004/candidates/core/index.html; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>LEAVES｜沙盒舊作業查證</title>
 <style>body{background:#111;color:#eee;font:16px/1.5 system-ui;margin:1rem auto;max-width:1100px;padding:0 1rem}button{padding:.7rem 1rem;border:0;border-radius:.6rem;font:inherit}iframe{width:100%;height:68vh;border:1px solid #444}p{color:#ddd}</style>
-<h2>沙盒 100004 · 舊作業查證與重建</h2>
-<p>請在下方沙盒登入，再查舊作業。確認後可封存上次未收件的紀錄，準備重新建立一次。此頁不會自動送件。</p>
+<h2>沙盒 100004 · 舊作業查證與重建 · 2</h2>
+<p>請在下方沙盒登入，再查舊作業。確認後可封存上次未收件的紀錄，準備重新建立一次。此頁不會自動送件。請保留原本的瀏覽器資料。</p>
 <button disabled>只查舊作業</button> <button id="prepare" disabled>準備重新建立一次</button><p role="status">尚未查證</p><iframe title="原沙盒登入及工作區"></iframe>
 <script type="module">
 const frame=document.querySelector('iframe'),btn=document.querySelector('button'),msg=document.querySelector('[role=status]'),base='/leaves-identity-sandbox/',src=location.origin+base+'site-releases/sandbox/v29.53.05-auto.100004/candidates/core/index.html'
@@ -12,51 +12,92 @@ if(top===self&&location.href==='https://jason27252725-cpu.github.io'+base+'admin
  btn.disabled=false
  const prep=document.querySelector('#prepare')
  let pending=null
- prep.onclick=async()=>{
-  const prior=pending
-  if(!prior||!confirm('將第 12、13 次未收件的舊紀錄移至本機歷史，允許在原後台重新建立 100005 一次。此操作不送檔。'))return
-  pending=null;prep.disabled=btn.disabled=true;msg.textContent='再次核對中…'
-  try{
-   const {api,key,raw,old,review}=prior
-   const hist=key+':history:'+old.parent
-   function valid(){
-    const w=frame.contentWindow
-    if(w.location.href!==src||w.leavesIdentityApp.api!==api||!api.person()||localStorage.getItem(key)!==raw)throw Error()
-   }
-   await navigator.locks.request(key,{ifAvailable:true},async lock=>{
-    if(!lock)throw Error()
-    valid()
-    const r=await api.publisher({action:'sandbox-recovery-prepare',payload:{old,review,confirm:'ARCHIVE_UNRECEIVED_ONCE'}},false)
-    valid()
-    if(r?.prepared?.state!=='ARCHIVE_ONLY'||r.prepared.head!==review.head||r.prepared.job!==review.job||!r.prepared.mac||Date.now()>=r.prepared.until)throw Error()
-    const existing=localStorage.getItem(hist)
-    if(existing!==null&&existing!==raw)throw Error()
-    if(existing===null)localStorage.setItem(hist,raw)
-    if(localStorage.getItem(hist)!==raw)throw Error()
-    valid()
-    localStorage.removeItem(key)
-    if(localStorage.getItem(key)!==null||localStorage.getItem(hist)!==raw)throw Error()
-   })
-   msg.textContent='舊紀錄已封存，尚未送件。請在下方原沙盒後台選用新版 100005 檔案，勿使用舊分頁。'
-  }catch{msg.textContent='未能確認，請只查舊作業，勿重送。'}
-  finally{btn.disabled=false}
+ const key='leaves:sandbox:updater:v29.53.05-auto.100005',previous='8ca7efc226d28eaabf66c0a5ce7976e4e3b502b5',hist=key+':history:'+previous
+ const fail=m=>{throw {notice:m}}
+ const check=(v,m)=>{if(!v)fail(m)}
+ function storage(op,k,v){
+  try{return localStorage[op](k,v)}catch(e){
+   if(e.name==='QuotaExceededError')fail('瀏覽器儲存空間不足，無法寫入封存。')
+   if(e.name==='SecurityError')fail('瀏覽器禁止此頁存取本機紀錄。')
+   fail('本機紀錄'+({getItem:'讀取',setItem:'寫入',removeItem:'移至歷史'})[op]+'失敗。')
+  }
  }
+ const get=k=>storage('getItem',k)
+ function user(){
+  const w=frame.contentWindow
+  check(w.location.href===src,'請等下方沙盒載入完成。')
+  const api=w.leavesIdentityApp?.api
+  check(api?.person(),'請先在下方登入沙盒最高管理員。')
+  return api
+ }
+ function validate(a){
+  check(user()===a.api,'登入頁已變更。')
+  check(get(key)===a.raw,'另一分頁已更新本機紀錄。')
+  const saved=get(hist)
+  check(saved===null||saved===a.raw,'歷史紀錄內容不同，已保留兩份紀錄。')
+ }
+ const mark=()=>[performance.now(),Date.now()]
+ const elapsed=t=>Math.max(performance.now()-t[0],Date.now()-t[1])
+ function ttl(t,v,ms){
+  check(Number.isSafeInteger(v.issuedAt)&&Number.isSafeInteger(v.until)&&v.until-v.issuedAt===ms&&typeof v.mac==='string'&&/^[a-f0-9]{64}$/.test(v.mac),'伺服器回執格式不符，請確認已載入新版。')
+  check(elapsed(t)<ms,'查證回覆過久或電腦時間已變動。')
+  return t[1]-v.issuedAt>=30000?'偵測到電腦時間快了至少 30 秒，已用伺服器有效期核對。':''
+ }
+ async function call(api,action,payload){
+  try{return await api.publisher({action,payload},false)??{}}
+  catch(e){
+   const labels={NOT_ACCEPTED:"服務未接受本次查證",BASE_CHANGED:"沙盒版本基準已變更",PAYLOAD:"舊紀錄格式與服務不符",ORIGIN_FORBIDDEN:"頁面來源不符",SEALED_OR_PENDING:"服務未就緒或另有作業",AUTH_REQUIRED:'登入已失效',AUTH_REVOKED:'登入已撤銷',AUTH_EXPIRED:'查證憑據已過期或登入已變更',FORBIDDEN:'未取得沙盒最高管理員發布權限',ROUTE_CHANGED:'路由與 100004 不符',READ_ORIGINAL:'伺服器無法確認原作業、版本或收件狀態',SERVICE_UNAVAILABLE:'無法連線或讀取服務回應',STALE_SESSION:'登入已切換',SEALED:'發布服務未就緒'}
+   fail((Object.hasOwn(labels,e?.code)?labels[e.code]:'發布器未確認此請求')+'。')
+  }
+ }
+ async function review(a){
+  validate(a)
+  const start=mark(),{review:r}=await call(a.api,'sandbox-recovery-read',{old:a.old})
+  validate(a)
+  check(r?.state==='STOPPED_NO_RECEIPT'&&r.canPrepare===true&&r.head&&r.job,'伺服器沒有准許封存。')
+  a.notice=ttl(start,r,60000)
+  a.review=r;a.start=start
+ }
+ const report=e=>{msg.textContent=(e?.notice||'操作中斷，未能確認結果。')+' 請保留紀錄，勿重送。'}
  btn.onclick=async()=>{
- pending=null;prep.disabled=true
- btn.disabled=true;msg.textContent='查證中…'
- try{
- const w=frame.contentWindow
- if(w.location.href!==src||!w.leavesIdentityApp?.api?.person())throw Error()
- const key='leaves:sandbox:updater:v29.53.05-auto.100005',raw=localStorage.getItem(key)
- if(!raw){msg.textContent='本瀏覽器沒有對應的舊紀錄。請保留原分頁。';return}
- const old=JSON.parse(raw),api=w.leavesIdentityApp.api
- if(Object.keys(old).sort().join()!=='base,parent,phase,revision,target')throw Error()
- const r=await api.publisher({action:'sandbox-recovery-read',payload:{old}},false)
- if(w.location.href!==src||w.leavesIdentityApp.api!==api||!api.person()||raw!==localStorage.getItem(key)||r?.review?.state!=='STOPPED_NO_RECEIPT'||!r.review.mac)throw Error()
- if(r.review.canPrepare===true){pending={api,key,raw,old,review:r.review};prep.disabled=false}
- msg.textContent='第 12、13 次執行已失敗結束。未查到收件或版本提交，沙盒仍為 100004。原紀錄已保留，未重送。'
- }catch{msg.textContent='待確認。請確認已登入沙盒最高管理員，保留紀錄，勿重送。'}
- finally{btn.disabled=false}
+  pending=null;prep.disabled=btn.disabled=true;msg.textContent='正在查證…'
+  try{
+   const api=user(),raw=get(key)
+   if(raw===null){msg.textContent=get(hist)!==null?'已有本機歷史，未見待處理紀錄。請先確認後台狀態。':'本瀏覽器沒有舊紀錄，請使用原上傳瀏覽器。';return}
+   let old
+   try{old=JSON.parse(raw)}catch{fail('無法解析本機紀錄。')}
+   check(old?.phase==='stage'&&old.parent===previous&&Object.keys(old).sort().join()==='base,parent,phase,revision,target','這是另一筆或已進入下一階段的工作，請回原後台只查作業。')
+   check(navigator.locks?.request,'瀏覽器不支援分頁互斥，無法安全封存。')
+   const a={api,old,raw}
+   await review(a)
+   pending=a;prep.disabled=false
+   msg.textContent=a.notice+'第 12、13 次已失敗。未收件、未切版。可按「準備重新建立一次」。'
+  }catch(e){report(e)}finally{btn.disabled=false}
+ }
+ prep.onclick=async()=>{
+  const a=pending
+  if(!a||!confirm('將未收件的 100005 舊紀錄移至本機歷史，準備重新建立一次。此操作不會送件。'))return
+  pending=null;prep.disabled=btn.disabled=true;msg.textContent='正在核對並封存…'
+  let locked=false
+  try{
+   await navigator.locks.request(key,{ifAvailable:true},async lock=>{
+    check(lock,'其他分頁仍在處理，請等原操作結束。')
+    locked=true
+    validate(a)
+    if(elapsed(a.start)>45000)await review(a)
+    const start=mark(),{prepared:r}=await call(a.api,'sandbox-recovery-prepare',{old:a.old,review:a.review,confirm:'ARCHIVE_UNRECEIVED_ONCE'})
+    validate(a)
+    check(r?.state==='ARCHIVE_ONLY','封存許可未獲確認。')
+    check(r.head===a.review.head&&r.job===a.review.job,'伺服器回覆的版本或工作編號不同。')
+    a.notice=ttl(start,r,30000)||a.notice
+    if(get(hist)===null)storage('setItem',hist,a.raw)
+    check(get(hist)===a.raw,'封存後讀回不符，原紀錄未移動。')
+    validate(a);ttl(start,r,30000)
+    storage('removeItem',key)
+    check(get(key)===null&&get(hist)===a.raw,'移至歷史後未能確認，請只查舊作業。')
+   })
+   msg.textContent=a.notice+'舊紀錄已封存，尚未送件。請在下方原沙盒後台選新版 100005，勿用舊分頁。'
+  }catch(e){report(e?.notice?e:{notice:locked?'核對或封存途中中斷，尚未確認完成。':'瀏覽器無法完成分頁鎖定。'})}finally{btn.disabled=false}
  }
 }
 </script></html>
