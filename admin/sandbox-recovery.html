@@ -2,15 +2,47 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://jason27252725-cpu.github.io/leaves-identity-sandbox/site-releases/sandbox/v29.53.05-auto.100004/candidates/core/index.html; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>LEAVES｜沙盒舊作業查證</title>
 <style>body{background:#111;color:#eee;font:16px/1.5 system-ui;margin:1rem auto;max-width:1100px;padding:0 1rem}button{padding:.7rem 1rem;border:0;border-radius:.6rem;font:inherit}iframe{width:100%;height:68vh;border:1px solid #444}p{color:#ddd}</style>
-<h2>沙盒 100004 · 舊作業查證</h2>
-<p>在下方原沙盒登入後，按「只查舊作業」。請勿在內頁重新送檔。查詢會保留原紀錄。</p>
-<button disabled>只查舊作業</button><p role="status">尚未查證</p><iframe title="原沙盒登入及工作區"></iframe>
+<h2>沙盒 100004 · 舊作業查證與重建</h2>
+<p>請在下方沙盒登入，再查舊作業。確認後可封存上次未收件的紀錄，準備重新建立一次。此頁不會自動送件。</p>
+<button disabled>只查舊作業</button> <button id="prepare" disabled>準備重新建立一次</button><p role="status">尚未查證</p><iframe title="原沙盒登入及工作區"></iframe>
 <script type="module">
 const frame=document.querySelector('iframe'),btn=document.querySelector('button'),msg=document.querySelector('[role=status]'),base='/leaves-identity-sandbox/',src=location.origin+base+'site-releases/sandbox/v29.53.05-auto.100004/candidates/core/index.html'
 if(top===self&&location.href==='https://jason27252725-cpu.github.io'+base+'admin/sandbox-recovery.html'){
  frame.src=src
  btn.disabled=false
+ const prep=document.querySelector('#prepare')
+ let pending=null
+ prep.onclick=async()=>{
+  const prior=pending
+  if(!prior||!confirm('將第 12、13 次未收件的舊紀錄移至本機歷史，允許在原後台重新建立 100005 一次。此操作不送檔。'))return
+  pending=null;prep.disabled=btn.disabled=true;msg.textContent='再次核對中…'
+  try{
+   const {api,key,raw,old,review}=prior
+   const hist=key+':history:'+old.parent
+   function valid(){
+    const w=frame.contentWindow
+    if(w.location.href!==src||w.leavesIdentityApp.api!==api||!api.person()||localStorage.getItem(key)!==raw)throw Error()
+   }
+   await navigator.locks.request(key,{ifAvailable:true},async lock=>{
+    if(!lock)throw Error()
+    valid()
+    const r=await api.publisher({action:'sandbox-recovery-prepare',payload:{old,review,confirm:'ARCHIVE_UNRECEIVED_ONCE'}},false)
+    valid()
+    if(r?.prepared?.state!=='ARCHIVE_ONLY'||r.prepared.head!==review.head||r.prepared.job!==review.job||!r.prepared.mac||Date.now()>=r.prepared.until)throw Error()
+    const existing=localStorage.getItem(hist)
+    if(existing!==null&&existing!==raw)throw Error()
+    if(existing===null)localStorage.setItem(hist,raw)
+    if(localStorage.getItem(hist)!==raw)throw Error()
+    valid()
+    localStorage.removeItem(key)
+    if(localStorage.getItem(key)!==null||localStorage.getItem(hist)!==raw)throw Error()
+   })
+   msg.textContent='舊紀錄已封存，尚未送件。請在下方原沙盒後台選用新版 100005 檔案，勿使用舊分頁。'
+  }catch{msg.textContent='未能確認，請只查舊作業，勿重送。'}
+  finally{btn.disabled=false}
+ }
  btn.onclick=async()=>{
+ pending=null;prep.disabled=true
  btn.disabled=true;msg.textContent='查證中…'
  try{
  const w=frame.contentWindow
@@ -21,6 +53,7 @@ if(top===self&&location.href==='https://jason27252725-cpu.github.io'+base+'admin
  if(Object.keys(old).sort().join()!=='base,parent,phase,revision,target')throw Error()
  const r=await api.publisher({action:'sandbox-recovery-read',payload:{old}},false)
  if(w.location.href!==src||w.leavesIdentityApp.api!==api||!api.person()||raw!==localStorage.getItem(key)||r?.review?.state!=='STOPPED_NO_RECEIPT'||!r.review.mac)throw Error()
+ if(r.review.canPrepare===true){pending={api,key,raw,old,review:r.review};prep.disabled=false}
  msg.textContent='第 12、13 次執行已失敗結束。未查到收件或版本提交，沙盒仍為 100004。原紀錄已保留，未重送。'
  }catch{msg.textContent='待確認。請確認已登入沙盒最高管理員，保留紀錄，勿重送。'}
  finally{btn.disabled=false}
