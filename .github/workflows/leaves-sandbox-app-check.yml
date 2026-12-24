@@ -426,7 +426,7 @@ jobs:
           await head()
           const change = await read('commits/' + sha)
           requireMatch(change.sha === sha && change.parents?.length === 1 &&
-                       change.parents[0].sha === '349f133b5ec07028adcc45cdf76825c40f4d244d' &&
+                       change.parents[0].sha === '677817289228110e3b7dd777e687c2c8ef7914c3' &&
                        change.files?.length === 1 && change.files[0].filename === file &&
                        change.files[0].status === 'modified', 'STOP_CHANGE')
           const pointer = await read('contents/site-publishing/current.json?ref=' + sha)
@@ -667,7 +667,10 @@ jobs:
             const contents=async c=>{
              const t=await git('trees/'+c.tree.sha)
              ensure(t.truncated===false&&t.sha===c.tree.sha&&tree(t.tree)===t.sha,'UNKNOWN_TREE')
-             return JSON.stringify(t.tree.filter(x=>x.path!=='.github').map(x=>[x.path,x.mode,x.type,x.sha]))
+             const baseAdmin='8765d0a7a5de22a42e907cf4231bd8979e56c4a9'
+             const expected=c.sha===receipt?baseAdmin:'e7f9d6468e64dcdde7d3f3b38bc57d7956581be2'
+             ensure(t.tree.filter(x=>x.path==='admin'&&x.sha===expected&&x.type==='tree'&&x.mode==='040000').length===1,'ADMIN_TREE')
+             return JSON.stringify(t.tree.filter(x=>x.path!=='.github').map(x=>[x.path,x.mode,x.type,x.path==='admin'?baseAdmin:x.sha]))
             }
             ensure(await contents(original)===await contents(tip),'SITE_CHANGED')
             ensure(await ref(P.branch)===head&&await ref(PIN.branch)===PIN.guard,'BASE_CHANGED')
