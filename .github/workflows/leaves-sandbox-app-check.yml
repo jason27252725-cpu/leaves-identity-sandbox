@@ -426,7 +426,7 @@ jobs:
           await head()
           const change = await read('commits/' + sha)
           requireMatch(change.sha === sha && change.parents?.length === 1 &&
-                       change.parents[0].sha === '861e3f4dbcb96ab226c3f2cddefdbcaea3355fa7' &&
+                       change.parents[0].sha === '67317f6dcb9cfd74738ba4137f726927127e5c2e' &&
                        change.files?.length === 1 && change.files[0].filename === file &&
                        change.files[0].status === 'modified', 'STOP_CHANGE')
           const pointer = await read('contents/site-publishing/current.json?ref=' + sha)
@@ -668,7 +668,7 @@ jobs:
              const t=await git('trees/'+c.tree.sha)
              ensure(t.truncated===false&&t.sha===c.tree.sha&&tree(t.tree)===t.sha,'UNKNOWN_TREE')
              const baseAdmin='8765d0a7a5de22a42e907cf4231bd8979e56c4a9'
-             const expected=c.sha===receipt?baseAdmin:'3b7503da48ed6a54fb33ee3b8dc806825beb1e70'
+             const expected=c.sha===receipt?baseAdmin:'5ad668743f6785e69682a1421d140816fcfaf02d'
              ensure(t.tree.filter(x=>x.path==='admin'&&x.sha===expected&&x.type==='tree'&&x.mode==='040000').length===1,'ADMIN_TREE')
              return JSON.stringify(t.tree.filter(x=>x.path!=='.github').map(x=>[x.path,x.mode,x.type,x.path==='admin'?baseAdmin:x.sha]))
             }
@@ -729,9 +729,13 @@ jobs:
              const old='88ac8bbdcb16ac08b1bbb01ad9d48e95a5c66020'
              must(slot==='stage.main'&&path==='refs/heads/main'&&method==='RESUME15'&&eq(b,{from:sha,guard:claim,stage:next,tree:PIN.staged,force:false}))
              const [base,tip,prepared,signed,original]=await Promise.all([old,sha,next,claim,PIN.guard].map(id=>git('commits/'+id)))
-             must(base.sha===old&&base.tree.sha==='49b8db569156696a428d77a1ee99771b9c7d9a33'&&tip.sha===sha&&tip.parents.length===1&&tip.parents[0].sha==='861e3f4dbcb96ab226c3f2cddefdbcaea3355fa7'&&tip.tree.sha===PIN.root)
-             const ui=await git('commits/861e3f4dbcb96ab226c3f2cddefdbcaea3355fa7')
-             must(ui.parents.length===1&&ui.parents[0].sha===old&&ui.tree.sha==='ea8ec16ec6c35204fca60f1fc87b08c1b044e5ef')
+             must(base.sha===old&&base.tree.sha==='49b8db569156696a428d77a1ee99771b9c7d9a33'&&tip.sha===sha&&tip.parents.length===1&&tip.parents[0].sha==='67317f6dcb9cfd74738ba4137f726927127e5c2e'&&tip.tree.sha===PIN.root)
+             const ui=await git('commits/67317f6dcb9cfd74738ba4137f726927127e5c2e')
+             must(ui.sha==='67317f6dcb9cfd74738ba4137f726927127e5c2e'&&ui.parents.length===1&&ui.parents[0].sha==='c85d4a506788887c51e16a67e4b84720f03aef15'&&ui.tree.sha==='330567af156bb8c9907821f1b93471faf808eb4c')
+             const last=await git('commits/c85d4a506788887c51e16a67e4b84720f03aef15')
+             must(last.sha==='c85d4a506788887c51e16a67e4b84720f03aef15'&&last.tree.sha==='ae8e50940c8d61e8652d68407ad63e8fb51ad93c'&&last.parents.length===1&&last.parents[0].sha==='861e3f4dbcb96ab226c3f2cddefdbcaea3355fa7')
+             const priorUI=await git('commits/861e3f4dbcb96ab226c3f2cddefdbcaea3355fa7')
+             must(priorUI.sha==='861e3f4dbcb96ab226c3f2cddefdbcaea3355fa7'&&priorUI.tree.sha==='ea8ec16ec6c35204fca60f1fc87b08c1b044e5ef'&&priorUI.parents.length===1&&priorUI.parents[0].sha===old)
              must(original.sha===PIN.guard&&original.tree.sha===PIN.guardTree&&signed.sha===claim&&signed.tree.sha===PIN.guardTree&&signed.parents.length===2&&signed.parents[0].sha===PIN.guard&&signed.parents[1].sha===next)
              must(prepared.sha===next&&prepared.parents.length===1&&prepared.parents[0].sha===old&&prepared.tree.sha==='0ee640c091299915b3f9c86adb9d6b75688dddc3')
              const verify=async()=>must(await repo.ref(P.branch)===sha&&await repo.ref(PIN.branch)===claim)
