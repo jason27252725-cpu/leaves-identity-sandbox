@@ -1,0 +1,29 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://jason27252725-cpu.github.io/leaves-identity-sandbox/site-releases/sandbox/v29.53.05-auto.100004/candidates/core/index.html; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>LEAVES｜沙盒舊作業查證</title>
+<style>body{background:#111;color:#eee;font:16px/1.5 system-ui;margin:1rem auto;max-width:1100px;padding:0 1rem}button{padding:.7rem 1rem;border:0;border-radius:.6rem;font:inherit}iframe{width:100%;height:68vh;border:1px solid #444}p{color:#ddd}</style>
+<h2>沙盒 100004 · 舊作業查證</h2>
+<p>在下方原沙盒登入後，按「只查舊作業」。請勿在內頁重新送檔。查詢會保留原紀錄。</p>
+<button disabled>只查舊作業</button><p role="status">尚未查證</p><iframe title="原沙盒登入及工作區"></iframe>
+<script type="module">
+const frame=document.querySelector('iframe'),btn=document.querySelector('button'),msg=document.querySelector('[role=status]'),base='/leaves-identity-sandbox/',src=location.origin+base+'site-releases/sandbox/v29.53.05-auto.100004/candidates/core/index.html'
+if(top===self&&location.href==='https://jason27252725-cpu.github.io'+base+'admin/sandbox-recovery.html'){
+ frame.src=src
+ btn.disabled=false
+ btn.onclick=async()=>{
+ btn.disabled=true;msg.textContent='查證中…'
+ try{
+ const w=frame.contentWindow
+ if(w.location.href!==src||!w.leavesIdentityApp?.api?.person())throw Error()
+ const key='leaves:sandbox:updater:v29.53.05-auto.100005',raw=localStorage.getItem(key)
+ if(!raw){msg.textContent='本瀏覽器沒有對應的舊紀錄。請保留原分頁。';return}
+ const old=JSON.parse(raw),api=w.leavesIdentityApp.api
+ if(Object.keys(old).sort().join()!=='base,parent,phase,revision,target')throw Error()
+ const r=await api.publisher({action:'sandbox-recovery-read',payload:{old}},false)
+ if(w.location.href!==src||w.leavesIdentityApp.api!==api||!api.person()||raw!==localStorage.getItem(key)||r?.review?.state!=='STOPPED_NO_RECEIPT'||!r.review.mac)throw Error()
+ msg.textContent='第 12、13 次執行已失敗結束。未查到收件或版本提交，沙盒仍為 100004。原紀錄已保留，未重送。'
+ }catch{msg.textContent='待確認。請確認已登入沙盒最高管理員，保留紀錄，勿重送。'}
+ finally{btn.disabled=false}
+ }
+}
+</script></html>
