@@ -1,21 +1,15 @@
 {
   "schema": 1,
   "environment": "sandbox",
-  "releaseId": "v29.53.05-auto.100005",
-  "entry": "site-releases/sandbox/v29.53.05-auto.100005/candidates/core/index.html",
-  "manifestHash": "54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2",
-  "operationId": "e2b37b5889de6b73faefa594657bf8368405478e5b8327452d3e403818cecb2d",
-  "previousRootSha": "12372f263400ef9c7dd00b7c97baa39ba5cd18f9",
-  "previousCommit": "01b36c05dde6aeb9c01df3ba5f71c807baca7561",
-  "previousReleaseId": "v29.53.05-auto.100004",
-  "createdAt": "2026-12-24T20:51:30.136Z",
+  "releaseId": "v29.53.05-auto.100006",
+  "entry": "site-releases/sandbox/v29.53.05-auto.100006/candidates/core/index.html",
+  "manifestHash": "fe8d8d0f0d4e43a673cdd3759860cb34473b2d6b31e4e6d451b9d9533778b49d",
+  "operationId": "7f69b2147bf2e559bd4e7d368d8d1a4151a4985cc2c9456e9598d2177611d032",
+  "previousRootSha": "d41874968463a9cfe83a07b3dd1bcbb6c9869f4c",
+  "previousCommit": "525b2d55ed5befa695061d6a9858664fb255a277",
+  "previousReleaseId": "v29.53.05-auto.100005",
+  "createdAt": "2026-12-25T23:54:54.144Z",
   "history": [
-    {
-      "releaseId": "v29.22.00",
-      "operation": "publish",
-      "previousCommit": "88ba724e986d6522edfb45c4e69c5482b7cd6e89",
-      "createdAt": "2026-11-12T02:01:16.092Z"
-    },
     {
       "releaseId": "v29.23.00",
       "operation": "publish",
@@ -309,6 +303,12 @@
       "releaseId": "v29.53.05-auto.100005",
       "previousCommit": "01b36c05dde6aeb9c01df3ba5f71c807baca7561",
       "createdAt": "2026-12-24T20:51:30.136Z"
+    },
+    {
+      "operation": "publish",
+      "releaseId": "v29.53.05-auto.100006",
+      "previousCommit": "525b2d55ed5befa695061d6a9858664fb255a277",
+      "createdAt": "2026-12-25T23:54:54.144Z"
     }
   ]
 }
