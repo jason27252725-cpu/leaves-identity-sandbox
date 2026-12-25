@@ -1,1 +1,63 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Cache-Control" content="no-cache"><title>拾葉設計 AI</title><style>html{color-scheme:dark}body{margin:0;min-height:100svh;display:grid;place-items:center;background:#161615;color:#e8e5df;font-family:system-ui,"Microsoft JhengHei",sans-serif}.brand{width:min(280px,72vw);text-align:center}strong{font-size:16px;font-weight:400;letter-spacing:.38em;white-space:nowrap}small{display:block;margin:12px 0 48px;font-size:12px;letter-spacing:.35em;color:#96938d}.track{height:2px;background:#454440}.fill{height:100%;width:0;background:#e8e5df}.percent{margin-top:16px;font-size:11px;letter-spacing:.25em;color:#bbb7af}</style></head><body><main class="brand" role="status" aria-label="正在載入拾葉設計"><strong>LEAVES DESIGN</strong><small>拾葉設計</small><div class="track"><div class="fill"></div></div><div class="percent">0%</div><noscript><a href="site-releases/sandbox/v29.53.05-auto.100005/candidates/core/index.html">進入網站</a></noscript></main><script>try{sessionStorage.setItem('leaves-boot-start',String(Date.now()));}catch{}requestAnimationFrame(()=>requestAnimationFrame(()=>location.replace("site-releases/sandbox/v29.53.05-auto.100005/candidates/core/index.html"+location.search+location.hash)));</script></body></html>
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Cache-Control" content="no-cache"><title>拾葉設計 AI</title><style>html{color-scheme:dark}body{margin:0;min-height:100svh;display:grid;place-items:center;background:#161615;color:#e8e5df;font-family:system-ui,"Microsoft JhengHei",sans-serif}.brand{width:min(280px,72vw);text-align:center}strong{font-size:16px;font-weight:400;letter-spacing:.38em;white-space:nowrap}small{display:block;margin:12px 0 48px;font-size:12px;letter-spacing:.35em;color:#96938d}.track{height:2px;background:#454440}.fill{height:100%;width:0;background:#e8e5df}.percent{margin-top:16px;font-size:11px;letter-spacing:.25em;color:#bbb7af}</style></head><body><main class="brand" role="status" aria-label="正在載入拾葉設計"><strong>LEAVES DESIGN</strong><small>拾葉設計</small><div class="track"><div class="fill"></div></div><div class="percent">0%</div><noscript>請啟用 JavaScript 核對沙盒版本。</noscript></main><script>
+function sandboxReader(send){
+ const api='https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-site-router',site='https://jason27252725-cpu.github.io/leaves-identity-sandbox/'
+ const requireMatch=v=>{if(!v)throw Error('公開入口尚未就緒')}
+ const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('')
+ const get=async url=>{
+  const r=await send(url,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)})
+  requireMatch(r.status===200&&!r.redirected)
+  return r
+ }
+ const read=async()=>{
+  const nonce=crypto.randomUUID()
+  const r=await get(api+'?sandbox_entry='+nonce)
+  requireMatch(/\bno-store\b/i.test(r.headers.get('cache-control')||''))
+  const x=await r.json()
+  requireMatch(r.headers.get('x-leaves-request')===nonce&&Object.keys(x).sort().join()==='manifestHash,releaseId'&&
+    /^v29\.53\.05-auto\.[1-9]\d{5}$/.test(x.releaseId)&&/^[a-f0-9]{64}$/.test(x.manifestHash))
+  return {schema:1,environment:'sandbox',releaseId:x.releaseId,manifestHash:x.manifestHash,
+   entry:'site-releases/sandbox/'+x.releaseId+'/candidates/core/index.html',history:[]}
+ }
+ const same=(a,b)=>a.environment===b.environment&&a.releaseId===b.releaseId&&a.entry===b.entry&&a.manifestHash===b.manifestHash
+ const verify=async record=>{
+  const v=await read()
+  requireMatch(same(v,record))
+  const dir=site+'site-releases/sandbox/'+v.releaseId+'/'
+  const bytes=async path=>(await get(dir+path+'?entry='+crypto.randomUUID())).arrayBuffer()
+  const raw=await bytes('site-manifest.json')
+  requireMatch(await hash(raw)===v.manifestHash)
+  const m=JSON.parse(new TextDecoder().decode(raw))
+  requireMatch(m.environment==='sandbox'&&m.releaseId===v.releaseId&&m.entry==='candidates/core/index.html'&&Array.isArray(m.files))
+  const rows=m.files.filter(f=>f.path===m.entry)
+  requireMatch(rows.length===1)
+  const file=await bytes(m.entry)
+  requireMatch(file.byteLength===rows[0].bytes&&await hash(file)===rows[0].sha256)
+  requireMatch(same(v,await read()))
+  return v
+ }
+ return {read,verify,same,hash,get,site}
+}
+;(async()=>{
+ const node=document.querySelector('.percent')
+ try{
+  const r=sandboxReader(fetch)
+  if(![r.site,r.site+'index.html'].includes(location.origin+location.pathname))throw Error()
+  node.textContent='正在核對沙盒版本'
+  const v=await r.verify(await r.read())
+  const target=new URL(v.entry,r.site)
+  target.search=location.search
+  target.searchParams.set('leaves-asset',v.manifestHash)
+  target.hash=location.hash
+  try{sessionStorage.setItem('leaves-boot-start',String(Date.now()))}catch{}
+  // The immutable 100005 client validates a real literal redirect. Both
+  // branches require a fresh Router result, verified bytes and matching Pages audit.
+  const mirror=await r.get(r.site+'site-publishing/current.json?at='+crypto.randomUUID())
+  if(!r.same(v,await mirror.json())||!r.same(v,await r.read()))throw Error()
+  if(v.releaseId==='v29.53.05-auto.100005'&&v.manifestHash==='54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2')
+   return location.replace("site-releases/sandbox/v29.53.05-auto.100005/candidates/core/index.html"+target.search+target.hash)
+  if(v.releaseId==='v29.53.05-auto.100006'&&v.manifestHash==='fe8d8d0f0d4e43a673cdd3759860cb34473b2d6b31e4e6d451b9d9533778b49d')
+   return location.replace("site-releases/sandbox/v29.53.05-auto.100006/candidates/core/index.html"+target.search+target.hash)
+  throw Error()
+ }catch{node.textContent='無法確認沙盒版本，請稍後重新整理。'}
+})()
+</script></body></html>

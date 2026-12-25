@@ -3,7 +3,7 @@
 <title>LEAVES｜沙盒舊作業查證</title>
 <style>body{background:#111;color:#eee;font:16px/1.5 system-ui;margin:1rem auto;max-width:1100px;padding:0 1rem}button{padding:.7rem 1rem;border:0;border-radius:.6rem;font:inherit}iframe{width:100%;height:68vh;border:1px solid #444}p{color:#ddd}</style>
 <h2>沙盒 100005 · 核對舊作業</h2>
-<p>登入下方沙盒後再查證。只處理第 24 筆留下的本機紀錄。封存會保留原紀錄，不會上傳檔案、啟動 GitHub 或切換網站。</p>
+<p>登入下方沙盒後再查證。只處理第 29 筆留下的本機紀錄。封存會保留原紀錄，不會上傳檔案、啟動 GitHub 或切換網站。</p>
 <button disabled>查證舊作業</button> <button id="resume" disabled>封存這台裝置的舊紀錄</button><p role="status">請先查證。</p><iframe title="原沙盒登入及工作區"></iframe>
 <script type="module">
 const frame=document.querySelector('iframe'),btn=document.querySelector('button'),msg=document.querySelector('[role=status]'),base='/leaves-identity-sandbox/',src=location.origin+base+'site-releases/sandbox/v29.53.05-auto.100005/candidates/core/index.html'
@@ -11,8 +11,8 @@ if(top===self&&location.href==='https://jason27252725-cpu.github.io'+base+'admin
  frame.src=src
  btn.disabled=false
  const go=document.querySelector('#resume'),key='leaves:sandbox:updater:v29.53.05-auto.100006'
- const expected={"phase":"stage","parent":"abe327a0933f96262562b67de0f0b976651b9e32","base":"54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2","target":"fe8d8d0f0d4e43a673cdd3759860cb34473b2d6b31e4e6d451b9d9533778b49d","revision":74}
- const archive=key+':archive:51679953911:'+expected.parent
+ const expected={"phase":"stage","parent":"a45dee8a05be65e5f1437d96516667744f22e1ed","base":"54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2","target":"fe8d8d0f0d4e43a673cdd3759860cb34473b2d6b31e4e6d451b9d9533778b49d","revision":74}
+ const archive=key+':archive:51828778978:'+expected.parent
  const assert=(ok,m)=>{if(!ok)throw Error(m)}
  const match=o=>o&&Object.keys(o).length===5&&Object.entries(expected).every(([k,v])=>o[k]===v)
  let checked=null
@@ -35,12 +35,12 @@ if(top===self&&location.href==='https://jason27252725-cpu.github.io'+base+'admin
    if(save)assert(checked&&same(a,checked),'請重新查證。')
    const info=await a.api.publisher({action:'status',payload:{}},false)
    assert(same(a,view()),'分頁狀態已變，請重新查證。')
-   assert(info.repository==='jason27252725-cpu/leaves-identity-sandbox'&&info.environment==='sandbox'&&info.routeMismatch===false&&info.pending===false&&info.releaseReady===true&&
+   assert(info.repository==='jason27252725-cpu/leaves-identity-sandbox'&&info.environment==='sandbox'&&info.routeMismatch===false&&info.pending===false&&info.pairMatched===true&&info.releaseReady===false&&
     info.route?.revision===74&&info.route.releaseId==='v29.53.05-auto.100005'&&info.route.manifestHash===expected.base&&
-    info.published?.manifestHash===expected.base&&info.guard==='0c796b4779b616ffeda703b894955c108847ca99'&&info.archivedJob==='sb-only-74-100005-100006-fe8d8d0f-abe327a0933f'&&
+    info.published?.manifestHash===expected.base&&info.guard==='ed5e7df39ab5a8f0ec5b522fc760d4aa7e8ba6c2'&&info.archivedJob==='sb-only-74-100005-100006-fe8d8d0f-a45dee8a05be'&&
     /^[a-f0-9]{40}$/.test(info.head)&&info.head!==expected.parent,'尚未確認封存狀態，請勿重送。')
    if(a.raw===null){msg.textContent='本機沒有待封存的舊紀錄。尚未送件。';return}
-   if(!save){checked={...a,head:info.head};go.disabled=false;msg.textContent='已核對第 24 筆與八筆回執。可封存本機舊紀錄。';return}
+   if(!save){checked={...a,head:info.head};go.disabled=false;msg.textContent='已核對第 29 筆與八筆回執。可封存本機舊紀錄。';return}
    assert(checked.head===info.head&&same(a,view()),'分頁或入口已變。')
    const old=localStorage.getItem(archive)
    assert(old===null||old===a.raw,'另有封存紀錄，已停止。')
@@ -49,7 +49,7 @@ if(top===self&&location.href==='https://jason27252725-cpu.github.io'+base+'admin
    localStorage.removeItem(key)
    assert(localStorage.getItem(key)===null&&localStorage.getItem(archive)===a.raw,'無法確認本機狀態。')
    checked=null
-   msg.textContent='第 24 筆已另存完整紀錄。尚未送件，請勿使用舊檔。'
+   msg.textContent='第 29 筆已另存完整紀錄。尚未送件，請勿使用舊檔。'
   })}catch(e){
    checked=null;msg.textContent=e?.name==='Error'&&/^(請|另|分頁|原紀錄|尚未|無法)/.test(e.message)?e.message:'無法核對，請勿重送。'
   }finally{btn.disabled=false}

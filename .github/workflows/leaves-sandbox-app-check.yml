@@ -625,7 +625,12 @@ jobs:
             const home=await find(root,'index.html'),ptr=await find(await find(root,'site-publishing'),'current.json')
             const prior=JSON.parse(await read(ptr)),g=await get('commits',guard)
             // Only the pinned, closed pre-main stage can be the parent of its replacement.
-            if(guard===saved.guard){
+            if(guard==='ed5e7df39ab5a8f0ec5b522fc760d4aa7e8ba6c2'){
+             ensure(!resume&&run!=='51828778978'&&tip.parents.length===1&&tip.parents[0].sha==='a45dee8a05be65e5f1437d96516667744f22e1ed'&&head!=='a45dee8a05be65e5f1437d96516667744f22e1ed'&&
+              b.job!=='sb-only-74-100005-100006-fe8d8d0f-a45dee8a05be'&&b.key!=='74-100005-100006-fe8d8d0f-473b0b6337edce9901d0a50ae37470cd15236569db2c5cc09da886cd4c4b1f31'&&b.revision===74&&b.from==='v29.53.05-auto.100005'&&b.to==='v29.53.05-auto.100006'&&
+              prior.manifestHash===saved.base&&g.parents.length===2&&g.parents[0].sha===saved.guard&&g.parents[1].sha==='ffbf231d2e54b663641d315543927fc56a2ed14b'&&
+              g.message.startsWith('SB37 ["stage","a45dee8a05be65e5f1437d96516667744f22e1ed","ffbf231d2e54b663641d315543927fc56a2ed14b",'),'ARCHIVE_PROOF')
+            }else if(guard===saved.guard){
              ensure(tip.parents.length===1&&tip.parents[0].sha==='8d925d2bddbb648b0ecab578dff15962ca0940ec'&&b.revision===74&&
               b.from==='v29.53.05-auto.100005'&&b.to==='v29.53.05-auto.100006'&&b.key.startsWith(saved.key.slice(0,-64))&&
               prior.manifestHash===saved.base&&g.parents.length===2&&g.parents[0].sha===saved.prev&&g.parents[1].sha===saved.stage&&
@@ -652,7 +657,7 @@ jobs:
            }
            async function prepare(s,content){
             const x=bind(s)
-            if(guard===saved.guard)ensure(x.target===saved.target&&x.core===saved.core&&x.pair===saved.pair&&s.nextTree===saved.sub,'ARCHIVE_TARGET')
+            if(guard===saved.guard||guard==='ed5e7df39ab5a8f0ec5b522fc760d4aa7e8ba6c2')ensure(x.target===saved.target&&x.core===saved.core&&x.pair===saved.pair&&s.nextTree===saved.sub,'ARCHIVE_TARGET')
             ensure(x.key===key&&s.parent===head&&base.prior.manifestHash===x.base&&s.size===content.length&&H(content)===s.payload,'FILE')
             ensure(base.sb.find(v=>v.path===b.from)?.sha===s.oldTree,'OLD_TREE')
             const old=await git('trees/'+s.oldTree+'?recursive=1')
@@ -684,14 +689,14 @@ jobs:
            }
            async function pointer(){
             const {prior,home}=base
-            const index=(await read(home)).toString().replaceAll(prior.entry,entry(b.to))
-            ensure(index.includes(entry(b.to))&&!index.includes(prior.entry),'ENTRY')
+            // The entry must be unchanged. This commit only mirrors an existing Router selection.
+            ensure(H(await read(home))==='60039e0dc2b2b6e1f86fb7b4dbdd590b264a167965cb5c3a898b293853e0cfb4','ENTRY')
             const record=json({schema:1,environment:'sandbox',releaseId:b.to,entry:entry(b.to),manifestHash:art.x.target,
              operationId:H(b.job+'/'+main),previousRootSha:home,previousCommit:main,previousReleaseId:b.from,
              createdAt:at,history:[...prior.history.slice(-49),{operation:'publish',releaseId:b.to,previousCommit:main,createdAt:at}]})
             const t=await rows(stageTree)
-            activeTree=tree(t.map(v=>({...v,sha:v.path==='index.html'?blob(Buffer.from(index)):v.path==='site-publishing'?tree([file('current.json',blob(record))]):v.sha})))
-            return {base_tree:stageTree,tree:[{path:'index.html',mode:'100644',type:'blob',content:index},{path:P.current,mode:'100644',type:'blob',content:record.toString()}]}
+            activeTree=tree(t.map(v=>({...v,sha:v.path==='site-publishing'?tree([file('current.json',blob(record))]):v.sha})))
+            return {base_tree:stageTree,tree:[{path:P.current,mode:'100644',type:'blob',content:record.toString()}]}
            }
            await stable()
 
@@ -737,9 +742,25 @@ jobs:
              const isGuard=i===7||i===12,branch=isGuard?P.guard:'main',expected=isGuard?claim:release
              ensure(c.next===expected,'REF')
              await stable();ready()
-             const r=await git('refs/heads/'+branch,'PATCH',{sha:expected,force:false})
-             ensure(r.ref==='refs/heads/'+branch&&r.object?.type==='commit'&&r.object.sha===expected,'REF')
+             const patch=()=>git('refs/heads/'+branch,'PATCH',{sha:expected,force:false})
+             let r
+             try { r=await patch() }
+             catch(err){
+              if(i===13&&err?.message==='MIRROR_REF_CONFLICT'){
+               // One explicit 409 only. Reconcile this exact non-force mirror on
+               // the same approved worker. No object creation or Router write.
+               const current=await ref('main')
+               ensure(await ref(P.guard)===lock,'SHIFT')
+               if(current!==expected){
+                ensure(current===main,'SHIFT')
+                await stable();ready()
+                try{r=await patch()}catch(e){if(!['TimeoutError','AbortError','TypeError'].includes(e?.name))throw e}
+               }
+              }else if(!['TimeoutError','AbortError','TypeError'].includes(err?.name))throw err
+             }
+             if(r)ensure(r.ref==='refs/heads/'+branch&&r.object?.type==='commit'&&r.object.sha===expected,'REF')
              await moved(branch,expected,isGuard?lock:main)
+             ready()
              if(isGuard)lock=expected;else main=expected
              sha=expected
             }
@@ -755,6 +776,7 @@ jobs:
            const api='https://api.github.com/repos/'+P.repo+'/'
            async function call(url,auth,method='GET',body){
             const response=await send(url,{method,redirect:'error',headers:{...(auth?{Authorization:'Bearer '+auth}:{}),Accept:'application/vnd.github+json','Content-Type':'application/json','User-Agent':'LEAVES-S52'},signal:AbortSignal.timeout(16000),...(body?{body:JSON.stringify(body)}:{})})
+            if(method==='PATCH'&&url===api+'git/refs/heads/main'&&response.status===409)throw Error('MIRROR_REF_CONFLICT')
             ensure(response.status===(method==='POST'?201:200)&&!response.headers.has('link'))
             return response.json()
            }
@@ -868,4 +890,3 @@ jobs:
             process.exitCode=1
           }
           NODE
-
