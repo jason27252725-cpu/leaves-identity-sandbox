@@ -1,66 +1,57 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://jason27252725-cpu.github.io/leaves-identity-sandbox/site-releases/sandbox/v29.53.05-auto.100004/candidates/core/index.html; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://jason27252725-cpu.github.io/leaves-identity-sandbox/site-releases/sandbox/v29.53.05-auto.100005/candidates/core/index.html; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>LEAVES｜沙盒舊作業查證</title>
 <style>body{background:#111;color:#eee;font:16px/1.5 system-ui;margin:1rem auto;max-width:1100px;padding:0 1rem}button{padding:.7rem 1rem;border:0;border-radius:.6rem;font:inherit}iframe{width:100%;height:68vh;border:1px solid #444}p{color:#ddd}</style>
-<h2>沙盒 100004 · 接續第 22 筆切換</h2>
-<p>請在下方登入沙盒最高管理員，再查證原作業。查證不會重傳或切換。僅限第 15 筆原檔與第 22 筆已簽署的 100005。</p>
-<button disabled>查證第 22 筆</button> <button id="resume" disabled>保留原紀錄並接續</button><p role="status">請先查證。</p><iframe title="原沙盒登入及工作區"></iframe>
+<h2>沙盒 100005 · 核對舊作業</h2>
+<p>登入下方沙盒後再查證。只處理第 24 筆留下的本機紀錄。封存會保留原紀錄，不會上傳檔案、啟動 GitHub 或切換網站。</p>
+<button disabled>查證舊作業</button> <button id="resume" disabled>封存這台裝置的舊紀錄</button><p role="status">請先查證。</p><iframe title="原沙盒登入及工作區"></iframe>
 <script type="module">
-const frame=document.querySelector('iframe'),btn=document.querySelector('button'),msg=document.querySelector('[role=status]'),base='/leaves-identity-sandbox/',src=location.origin+base+'site-releases/sandbox/v29.53.05-auto.100004/candidates/core/index.html'
+const frame=document.querySelector('iframe'),btn=document.querySelector('button'),msg=document.querySelector('[role=status]'),base='/leaves-identity-sandbox/',src=location.origin+base+'site-releases/sandbox/v29.53.05-auto.100005/candidates/core/index.html'
 if(top===self&&location.href==='https://jason27252725-cpu.github.io'+base+'admin/sandbox-recovery.html'){
  frame.src=src
  btn.disabled=false
- const go=document.querySelector('#resume'),key='leaves:sandbox:updater:v29.53.05-auto.100005'
- const expected={"phase":"stage","parent":"88ac8bbdcb16ac08b1bbb01ad9d48e95a5c66020","base":"be1455ebf2d6b6838a533d1131cf80f9b2b2ea79ceafd85a1fe76dbbca018153","target":"54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2","revision":73}
- const match=o=>o&&Object.keys(o).length===5&&Object.entries(expected).every(([k,v])=>o[k]===v)
- let checked
+ const go=document.querySelector('#resume'),key='leaves:sandbox:updater:v29.53.05-auto.100006'
+ const expected={"phase":"stage","parent":"abe327a0933f96262562b67de0f0b976651b9e32","base":"54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2","target":"fe8d8d0f0d4e43a673cdd3759860cb34473b2d6b31e4e6d451b9d9533778b49d","revision":74}
+ const archive=key+':archive:51679953911:'+expected.parent
  const assert=(ok,m)=>{if(!ok)throw Error(m)}
- const previous={...expected,phase:'commit',stagedHead:'01b36c05dde6aeb9c01df3ba5f71c807baca7561'}
- const oldMatch=o=>o&&Object.keys(o).length===6&&Object.entries(previous).every(([k,v])=>o[k]===v)
- const archive=key+':archive:51662485254'
- const job='sb-only-73-100004-100005-54b9b64c-88ac8bbdcb16'
- const done='已接續原候選，未送件。請在下方後台「正式版 / 沙盒」選原檔 88ac8bbdcb16，驗證身分，按「只查原作業」。看到 55% 再核准指定工作。'
+ const match=o=>o&&Object.keys(o).length===5&&Object.entries(expected).every(([k,v])=>o[k]===v)
+ let checked=null
  const view=()=>{
   const w=frame.contentWindow
   assert(w.location.href===src,'請等下方沙盒載入。')
   const api=w.leavesIdentityApp?.api
   assert(api?.person()?.role==='owner'&&api.can('technical.release'),'請先登入沙盒最高管理員。')
   const raw=localStorage.getItem(key),old=JSON.parse(raw)
-  assert(raw===null||match(old)||oldMatch(old),'另有不同的作業，已保留。請勿重送。')
+  assert(raw===null||match(old),'另有不同的作業，已保留。請勿重送。')
   return {raw,api,epoch:api.epoch()}
  }
  const same=(a,b)=>a.api===b.api&&a.epoch===b.epoch&&a.raw===b.raw
- async function check(resume){
+ async function check(save){
   go.disabled=btn.disabled=true
-  msg.textContent='正在核對已簽署的切換與入口…'
+  msg.textContent='正在比對原作業與現行沙盒…'
   try{await navigator.locks.request(key,{ifAvailable:true},async lock=>{
    assert(lock,'另一分頁正在作業，請稍後查證。')
    const a=view()
-   if(resume)assert(checked&&same(a,checked),'請重新查證。')
-   const info=await a.api.publisher({action:'status',payload:{resumeFrom:22}},false)
+   if(save)assert(checked&&same(a,checked),'請重新查證。')
+   const info=await a.api.publisher({action:'status',payload:{}},false)
    assert(same(a,view()),'分頁狀態已變，請重新查證。')
-   assert(info.job===job&&info.repository==='jason27252725-cpu/leaves-identity-sandbox'&&info.environment==='sandbox'&&info.routeMismatch===false,'入口不符，請勿重送。')
-   if(info.phase==='ACTIVE'&&info.route?.revision===74&&info.route.releaseId==='v29.53.05-auto.100005'&&info.route.manifestHash===expected.target){
-    msg.textContent='沙盒路由已切換到 100005。請從沙盒首頁核對，勿重送。';return
-   }
-   assert(info.phase==='SWITCH_PENDING'&&info.guard==='f8bb5ba42d34c85a342d24f2aa40121927b55c26'&&info.route?.revision===73&&info.route.releaseId==='v29.53.05-auto.100004'&&info.route.manifestHash===expected.base&&info.pending===false&&match(info.recovery22)&&info.prepared==='2b44a90afda11cb112812eb474c8101caca34dc3'&&/^[1-9][0-9]{9,19}$/.test(info.githubRun),'尚未確認，原紀錄已保留。')
-   if(match(JSON.parse(a.raw))){msg.textContent=done;return}
-   if(!resume){checked={...a,run:info.githubRun,head:info.head};go.disabled=false;msg.textContent='第 22 筆已結束，100005 已備妥，尚未切換。可保留舊紀錄並接續。';return}
-   assert(checked.run===info.githubRun&&checked.head===info.head,'工作有變，請重新查證。')
-   if(!confirm('保留第 22 筆原紀錄，接續原本的 100005？不重傳，不切換。')){msg.textContent='已取消。';return}
-   assert(same(a,view()),'分頁狀態已變，請重新查證。')
-   if(a.raw!==null){
-    assert(oldMatch(JSON.parse(a.raw)),'原紀錄不符。')
-    const saved=localStorage.getItem(archive)
-    if(saved===null)localStorage.setItem(archive,a.raw)
-    assert(localStorage.getItem(archive)===a.raw&&same(a,view()),'原紀錄未能封存。')
-   }
-   localStorage.setItem(key,JSON.stringify(info.recovery22))
-   assert(match(JSON.parse(localStorage.getItem(key))),'無法確認接續，請勿重送。')
-   msg.textContent=done;checked=null
+   assert(info.repository==='jason27252725-cpu/leaves-identity-sandbox'&&info.environment==='sandbox'&&info.routeMismatch===false&&info.pending===false&&info.releaseReady===true&&
+    info.route?.revision===74&&info.route.releaseId==='v29.53.05-auto.100005'&&info.route.manifestHash===expected.base&&
+    info.published?.manifestHash===expected.base&&info.guard==='0c796b4779b616ffeda703b894955c108847ca99'&&info.archivedJob==='sb-only-74-100005-100006-fe8d8d0f-abe327a0933f'&&
+    /^[a-f0-9]{40}$/.test(info.head)&&info.head!==expected.parent,'尚未確認封存狀態，請勿重送。')
+   if(a.raw===null){msg.textContent='本機沒有待封存的舊紀錄。尚未送件。';return}
+   if(!save){checked={...a,head:info.head};go.disabled=false;msg.textContent='已核對第 24 筆與八筆回執。可封存本機舊紀錄。';return}
+   assert(checked.head===info.head&&same(a,view()),'分頁或入口已變。')
+   const old=localStorage.getItem(archive)
+   assert(old===null||old===a.raw,'另有封存紀錄，已停止。')
+   if(old===null)localStorage.setItem(archive,a.raw)
+   assert(localStorage.getItem(archive)===a.raw&&same(a,view()),'原紀錄未能封存。')
+   localStorage.removeItem(key)
+   assert(localStorage.getItem(key)===null&&localStorage.getItem(archive)===a.raw,'無法確認本機狀態。')
+   checked=null
+   msg.textContent='第 24 筆已另存完整紀錄。尚未送件，請勿使用舊檔。'
   })}catch(e){
-   const errors={READ_BUDGET:'GitHub 查詢額度不足，暫不核准。',REFS_LIMIT:'GitHub 查詢額度用完，暫不核准。',PRIOR_NOT_CLOSED:'前次工作尚未確認結束。',PRIOR_WRITE_OR_UNKNOWN:'入口已有寫入或狀態不明，停止接續。',WAIT_APPROVAL:'指定工作尚未就緒。',ROUTE_CHANGED:'沙盒路由有變動，停止接續。'}
-   msg.textContent=Object.hasOwn(errors,e?.code)?errors[e.code]:e?.name==='Error'&&/^(請|另|分頁|原紀錄|入口|尚未|工作|無法)/.test(e.message)?e.message:'未能確認，已保留紀錄，請勿重送。'
+   checked=null;msg.textContent=e?.name==='Error'&&/^(請|另|分頁|原紀錄|尚未|無法)/.test(e.message)?e.message:'無法核對，請勿重送。'
   }finally{btn.disabled=false}
  }
  btn.onclick=()=>check(false);go.onclick=()=>check(true)

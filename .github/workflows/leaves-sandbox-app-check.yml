@@ -13,7 +13,6 @@ run-name: "Sandbox | ${{ inputs.scope }} | ${{ inputs.binding }}"
           - sandbox-write-check
           - github-receipt-s50
           - publish-sandbox
-          - resume-received
       binding:
         description: 'Publisher binding (revision-from-to-target8-spec256). Leave blank for metadata.'
         required: false
@@ -378,7 +377,7 @@ jobs:
           NODE
 
   publishSandbox:
-    if: inputs.scope == 'publish-sandbox' || inputs.scope == 'resume-received'
+    if: inputs.scope == 'publish-sandbox'
     needs: origin
     permissions:
       contents: read
@@ -483,7 +482,7 @@ jobs:
           }catch{console.error('STOP_'+stage);process.exitCode=1}
           NODE
       - name: Publish approved Core to sandbox and revoke grant
-        if: inputs.scope == 'publish-sandbox' || inputs.scope == 'resume-received'
+        if: inputs.scope == 'publish-sandbox'
         shell: bash
         env:
           LEAVES_SANDBOX_BINDING: ${{ vars.LEAVES_SANDBOX_BINDING }}
@@ -596,10 +595,12 @@ jobs:
            ensure(b.from===from&&b.to===to&&b.revision===s.revision,'FILE')
            return {...b,base,target,core:s.after,pair:s.paired}
           }
-          
+
           async function handleRelease({key,head,run,git,exchange,sleep,resume=false}){
            const saved={"parent":"abe327a0933f96262562b67de0f0b976651b9e32","prev":"f8bb5ba42d34c85a342d24f2aa40121927b55c26","guard":"0c796b4779b616ffeda703b894955c108847ca99","stage":"a962ef2c051b8548e55e205a136d224f4bd518e2","sub":"c2fa98cb0825ebf4d047e068a4bf36d28116ebe5","tree":"d670c3111c9a7ad683a05ce40315eee406bce7d6","original":"51679953911","key":"74-100005-100006-fe8d8d0f-1d3b5b72a7e335eba9f9f6326e38198b2aaa0caae95c54b33ce6d669546006bd","job":"sb-only-74-100005-100006-fe8d8d0f-abe327a0933f","target":"fe8d8d0f0d4e43a673cdd3759860cb34473b2d6b31e4e6d451b9d9533778b49d","pair":"3379a7db8209fefac10026b35db300feae30169822c344f2b944f299f2fcd2dc","core":"03347fc995e7e1f8c16446e1e4c2b04152068976c4d6d8aff1121572b0694bad","base":"54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2","oldguard":"f8bb5ba42d34c85a342d24f2aa40121927b55c26"}
-           const b=decode(key,resume?saved.parent:head),end=Date.now()+540000
+           ensure(!resume&&key!==saved.key,'ARCHIVED')
+           const b=decode(key,head),end=Date.now()+540000
+           ensure(b.job!==saved.job,'ARCHIVED')
            const gitObject=(type,buf)=>createHash('sha1').update(type+' '+buf.length+'\0').update(buf).digest('hex')
            const file=(path,sha)=>({path,mode:'100644',type:'blob',sha})
            const blob=bytes=>gitObject('blob',bytes)
@@ -623,18 +624,14 @@ jobs:
             ensure(!sb.some(x=>x.path===b.to),'OCCUPIED')
             const home=await find(root,'index.html'),ptr=await find(await find(root,'site-publishing'),'current.json')
             const prior=JSON.parse(await read(ptr)),g=await get('commits',guard)
-            if(resume){
-             ensure(key===saved.key&&b.job===saved.job&&run!==saved.original&&tip.parents.length===1&&tip.parents[0].sha===saved.parent,'BOUND')
-             ensure(guard===saved.guard&&g.parents.length===2&&g.parents[0].sha===saved.prev&&g.parents[1].sha===saved.stage&&g.message.startsWith('SB37 ["stage",'),'RECEIPT')
-             const original=await get('commits',saved.stage),parent=await get('commits',saved.parent)
-             ensure(original.tree.sha===saved.tree&&original.parents.length===1&&original.parents[0].sha===saved.parent&&prior.manifestHash===saved.base,'BASE')
-             const old=await rows(parent.tree.sha),prepared=await rows(saved.tree)
-             ensure(swap(a,'.github',await find(parent.tree.sha,'.github'))===parent.tree.sha&&swap(prepared,'site-releases',await find(parent.tree.sha,'site-releases'))===parent.tree.sha,'SHIFT')
-             const only=await find(saved.tree,'site-releases'),v=await find(only,'sandbox')
-             ensure(await find(v,b.to)===saved.sub&&tree((await rows(v)).filter(x=>x.path!==b.to))===releases.find(x=>x.path==='sandbox').sha,'TREE')
-             ensure(swap(await rows(only),'sandbox',releases.find(x=>x.path==='sandbox').sha)===await find(root,'site-releases'),'TREE')
-            }
-            ensure(g.tree.sha===P.guardTree&&g.parents.length===2&&(resume||g.message.startsWith('SB37 ["activate",'))&&
+            // Only the pinned, closed pre-main stage can be the parent of its replacement.
+            if(guard===saved.guard){
+             ensure(tip.parents.length===1&&tip.parents[0].sha==='8d925d2bddbb648b0ecab578dff15962ca0940ec'&&b.revision===74&&
+              b.from==='v29.53.05-auto.100005'&&b.to==='v29.53.05-auto.100006'&&b.key.startsWith(saved.key.slice(0,-64))&&
+              prior.manifestHash===saved.base&&g.parents.length===2&&g.parents[0].sha===saved.prev&&g.parents[1].sha===saved.stage&&
+              g.message.startsWith('SB37 ["stage","'+saved.parent+'","'+saved.stage+'",'),'ARCHIVE_PROOF')
+            }else ensure(g.message.startsWith('SB37 ["activate",'),'RECEIPT')
+            ensure(g.tree.sha===P.guardTree&&g.parents.length===2&&
              prior.environment==='sandbox'&&prior.releaseId===b.from&&prior.entry===entry(b.from)&&hex(prior.manifestHash),'BASE')
             return {a,releases,sb,home,ptr,prior}
            }
@@ -655,6 +652,7 @@ jobs:
            }
            async function prepare(s,content){
             const x=bind(s)
+            if(guard===saved.guard)ensure(x.target===saved.target&&x.core===saved.core&&x.pair===saved.pair&&s.nextTree===saved.sub,'ARCHIVE_TARGET')
             ensure(x.key===key&&s.parent===head&&base.prior.manifestHash===x.base&&s.size===content.length&&H(content)===s.payload,'FILE')
             ensure(base.sb.find(v=>v.path===b.from)?.sha===s.oldTree,'OLD_TREE')
             const old=await git('trees/'+s.oldTree+'?recursive=1')
@@ -696,8 +694,8 @@ jobs:
             return {base_tree:stageTree,tree:[{path:'index.html',mode:'100644',type:'blob',content:index},{path:P.current,mode:'100644',type:'blob',content:record.toString()}]}
            }
            await stable()
-           if(resume)art={x:{target:saved.target}}
-           for(let i=resume?8:0;i<slots.length;i++){
+
+           for(let i=0;i<slots.length;i++){
             let msg
             while(Date.now()<end){
              msg=(await exchange({action:'take',key})).command
@@ -724,14 +722,6 @@ jobs:
              ensure(typeof nonce==='string'&&/^[a-f0-9-]{36}$/.test(nonce)&&new Date(at).toISOString()===at,'ID')
             }
             let sha
-            if(resume&&i===8){
-             ensure(c.original===saved.original&&c.next===saved.stage&&c.prior===saved.parent&&c.source===head,'BOUND')
-             await stable()
-             stageTree=swap(base.a,'site-releases',await find(saved.tree,'site-releases'))
-             ensure(c.mergedTree===stageTree,'TREE')
-             await post('trees',{base_tree:root,tree:[{path:dir(b.to).slice(0,-1),mode:'040000',type:'tree',sha:saved.sub}]},stageTree)
-             release=await post('commits',{tree:stageTree,parents:[head,saved.stage],message:b.job+' resume '+run})
-            }
             if(i===0)art=await prepare(c.spec,c.content)
             if(i<3)sha=await post('blobs',{encoding:'base64',content:art.blobs[i].toString('base64')},art.edits[i].sha)
             else if(i===3)sha=await post('trees',{base_tree:art.s.oldTree,tree:art.edits},art.s.nextTree)
@@ -745,7 +735,7 @@ jobs:
              sha=claim=await post('commits',{tree:P.guardTree,parents:[previous,release],message:'SB37 '+JSON.stringify([kind,main,release,at,nonce,c.mac])})
             }else{
              const isGuard=i===7||i===12,branch=isGuard?P.guard:'main',expected=isGuard?claim:release
-             ensure((resume&&i===8?c.next===saved.stage&&oid(release):c.next===expected),'REF')
+             ensure(c.next===expected,'REF')
              await stable();ready()
              const r=await git('refs/heads/'+branch,'PATCH',{sha:expected,force:false})
              ensure(r.ref==='refs/heads/'+branch&&r.object?.type==='commit'&&r.object.sha===expected,'REF')
@@ -761,7 +751,7 @@ jobs:
           async function serveApproved(e,temporary,send=fetch,sleep=ms=>new Promise(r=>setTimeout(r,ms))){
            const run=e.GITHUB_RUN_ID
            const audience='https://'+P.project+'.supabase.co/functions/v1/leaves-website-publisher/sandbox-core'
-           ensure(validRun(run)&&['publish-sandbox','resume-received'].includes(e.CHECK_MODE))
+           ensure(validRun(run)&&['publish-sandbox'].includes(e.CHECK_MODE))
            const api='https://api.github.com/repos/'+P.repo+'/'
            async function call(url,auth,method='GET',body){
             const response=await send(url,{method,redirect:'error',headers:{...(auth?{Authorization:'Bearer '+auth}:{}),Accept:'application/vnd.github+json','Content-Type':'application/json','User-Agent':'LEAVES-S52'},signal:AbortSignal.timeout(16000),...(body?{body:JSON.stringify(body)}:{})})
@@ -800,7 +790,7 @@ jobs:
             expires=Date.now()+90000
             return jwt
            }
-          return handleRelease({key:e.RELEASE_BINDING,head:e.GITHUB_SHA,run,git,exchange,sleep,resume:e.CHECK_MODE==='resume-received'})
+          return handleRelease({key:e.RELEASE_BINDING,head:e.GITHUB_SHA,run,git,exchange,sleep,resume:false})
           }
           async function inspectWriter(jwt,initial){
             let temporary
@@ -861,13 +851,13 @@ jobs:
               }
             }
             requireMatch(await confirmInstall(jwt)===initial,'STOP_CHANGED')
-            if(['publish-sandbox','resume-received'].includes(e.CHECK_MODE)){
+            if(['publish-sandbox'].includes(e.CHECK_MODE)){
               await inspectWriter(jwt,initial)
             }
           }
           // Only fixed diagnostics may reach log output. Never relay errors or returned data.
           try {
-            requireMatch(['publish-sandbox','resume-received'].includes(e.CHECK_MODE),'STOP_SCOPE')
+            requireMatch(['publish-sandbox'].includes(e.CHECK_MODE),'STOP_SCOPE')
             await check(signedIdentity())
 
             console.log(JSON.stringify(gitReceipt));console.log('GIT_RECEIPTS_CONFIRMED | GRANT_REVOKED | CHECK_ROUTE_AND_PAGES_SEPARATELY')
