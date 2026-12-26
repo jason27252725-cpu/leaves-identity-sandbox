@@ -629,8 +629,12 @@ jobs:
            let guard=liveGuard,installTree
            if(finish){
             ensure(validRun(run)&&run!==source.run&&liveGuard===source.guard,'RECEIPT')
-            const [installed,staged,receipt]=await Promise.all([head,source.stage,liveGuard].map(id=>get('commits',id)))
-            ensure(installed.parents.length===1&&installed.parents[0].sha===source.stage&&
+            const previousInstall='dbbcae37b60d236c98031b4a66692ce2440c92f0'
+            ensure(run!=='51999939920','RECEIPT')
+            const [installed,priorInstall,staged,receipt]=await Promise.all([head,previousInstall,source.stage,liveGuard].map(id=>get('commits',id)))
+            ensure(installed.sha===head&&installed.parents.length===1&&installed.parents[0].sha===previousInstall&&
+             priorInstall.sha===previousInstall&&priorInstall.tree.sha==='265a8ccbdbdf26cb42c77138cd43a382bfe14b89'&&
+             priorInstall.parents.length===1&&priorInstall.parents[0].sha===source.stage&&staged.sha===source.stage&&
              staged.parents.length===1&&staged.parents[0].sha===b.parent&&staged.tree.sha===source.tree,'WRONG_BASE')
             ensure(receipt.tree.sha===P.guardTree&&receipt.parents.length===2&&receipt.parents[1].sha===source.stage&&
              receipt.message.startsWith('SB37 ["stage",'),'RECEIPT')

@@ -17,7 +17,7 @@ export async function maintain({api,createIdentityClient,code,confirm,progress=(
  const auth=await call('owner-sign',{spec,proof})
  if(!auth.permit||auth.permit.mode!=='owner-v1'||JSON.stringify(auth.permit.spec)!==JSON.stringify(spec))throw Error(auth.code||'SIGN')
  const permit=auth.permit
- progress("已驗證本人，正在核對原件，請留意本頁的切換確認視窗。")
+ progress("已驗證本人，正在核對原件，請在本頁核對並確認切換。")
  const state=await call('status',{permit})
  if(state.phase!=='SWITCH_PENDING'||state.githubRun!==githubRun||state.head!==stage||state.sourceRun!==sourceRun||!state.job)throw Error('CHECK_ORIGINAL')
  const res={githubRun,job:state.job}

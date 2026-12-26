@@ -1,5 +1,5 @@
 import {createIdentityClient} from './identity-client.mjs'
-import {maintain} from './maintain.mjs?mode=finish-stage'
+import {maintain} from './maintain.mjs?mode=inline-confirm'
 import {files} from './scope.mjs'
 export async function openAdmin(code,fetchImpl=globalThis.fetch){
  const create=()=>createIdentityClient({config:{environment:'sandbox'},fetchImpl})
