@@ -656,6 +656,7 @@ jobs:
             throw Error('REF_WAIT')
            }
            async function prepare(s,content){
+            ensure(!Object.hasOwn(s,'maintenance'),'MAINTENANCE_DISABLED')
             const x=bind(s)
             if(guard===saved.guard||guard==='ed5e7df39ab5a8f0ec5b522fc760d4aa7e8ba6c2')ensure(x.target===saved.target&&x.core===saved.core&&x.pair===saved.pair&&s.nextTree===saved.sub,'ARCHIVE_TARGET')
             ensure(x.key===key&&s.parent===head&&base.prior.manifestHash===x.base&&s.size===content.length&&H(content)===s.payload,'FILE')
