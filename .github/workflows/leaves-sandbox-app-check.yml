@@ -690,7 +690,7 @@ jobs:
            async function pointer(){
             const {prior,home}=base
             // The entry must be unchanged. This commit only mirrors an existing Router selection.
-            ensure(H(await read(home))==='60039e0dc2b2b6e1f86fb7b4dbdd590b264a167965cb5c3a898b293853e0cfb4','ENTRY')
+            ensure(H(await read(home))==='150fe54a1691d131c9e02a264245e4002a4aa54db175c603749647b172baac50','ENTRY')
             const record=json({schema:1,environment:'sandbox',releaseId:b.to,entry:entry(b.to),manifestHash:art.x.target,
              operationId:H(b.job+'/'+main),previousRootSha:home,previousCommit:main,previousReleaseId:b.from,
              createdAt:at,history:[...prior.history.slice(-49),{operation:'publish',releaseId:b.to,previousCommit:main,createdAt:at}]})

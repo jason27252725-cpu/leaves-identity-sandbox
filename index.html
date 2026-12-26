@@ -49,15 +49,16 @@ function sandboxReader(send){
   target.searchParams.set('leaves-asset',v.manifestHash)
   target.hash=location.hash
   try{sessionStorage.setItem('leaves-boot-start',String(Date.now()))}catch{}
-  // The immutable 100005 client validates a real literal redirect. Both
-  // branches require a fresh Router result, verified bytes and matching Pages audit.
+  // The immutable 100005 client validates a real literal redirect. Legacy redirects and the dynamic path
+  // all require a fresh Router result, verified bytes and matching Pages audit.
   const mirror=await r.get(r.site+'site-publishing/current.json?at='+crypto.randomUUID())
-  if(!r.same(v,await mirror.json())||!r.same(v,await r.read()))throw Error()
+  const audit=await mirror.json()
+  if(audit.schema!==1||!r.same(v,audit)||!r.same(v,await r.read()))throw Error()
   if(v.releaseId==='v29.53.05-auto.100005'&&v.manifestHash==='54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2')
    return location.replace("site-releases/sandbox/v29.53.05-auto.100005/candidates/core/index.html"+target.search+target.hash)
   if(v.releaseId==='v29.53.05-auto.100006'&&v.manifestHash==='fe8d8d0f0d4e43a673cdd3759860cb34473b2d6b31e4e6d451b9d9533778b49d')
    return location.replace("site-releases/sandbox/v29.53.05-auto.100006/candidates/core/index.html"+target.search+target.hash)
-  throw Error()
+  return location.replace(target.href)
  }catch{node.textContent='無法確認沙盒版本，請稍後重新整理。'}
 })()
 </script></body></html>
