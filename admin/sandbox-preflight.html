@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://jason27252725-cpu.github.io/leaves-identity-sandbox/site-releases/sandbox/v29.53.05-auto.100006/candidates/core/index.html; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>LEAVES｜沙盒更新包預檢</title>
+<style>body{margin:auto;padding:20px;max-width:1100px;background:#101010;color:#eee;font:16px/1.6 system-ui}h1{font-size:23px;margin:0}small{color:#bbb}button,input::file-selector-button{background:#eee;border:0;border-radius:8px;padding:11px 16px;cursor:pointer}input{max-width:100%}button{margin:8px 0}button:disabled{opacity:.5}iframe{width:100%;height:68vh;border:1px solid #444}output{display:block;color:#ffda99;margin-bottom:16px}</style>
+<h1>沙盒 100006 · 更新包預檢</h1>
+<p>先在下方登入沙盒最高管理員，再選擇預檢檔。只核對版本、大小與雜湊，不上傳原檔、不建立作業。</p>
+<input type="file" aria-label="選擇預檢檔"> <button disabled>核對清單</button>
+<output role="status">尚未預檢，不可發布。</output>
+<iframe title="沙盒 100006 管理工作區"></iframe>
+<script type="module">
+// Bind only to the existing authenticated sandbox admin API. No release calls.
+export async function checkPackage(file,api){
+ if(!file||file.size<=0||file.size>=400000)throw Error('FILE')
+ const data=await file.arrayBuffer()
+ if(data.byteLength!==file.size)throw Error('FILE')
+ const p=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data))
+ if(p.env!=='sandbox'||p.base?.env!=='sandbox'||p.companion?.env!=='stable'||typeof p.patch!=='string')throw Error('FILE')
+ const ref=v=>{
+ if(typeof v.version!=='string'||!/^v[0-9.]+(?:-auto\.[0-9]+)?$/.test(v.version)||typeof v.hash!=='string'||!/^[0-9a-f]{64}$/.test(v.hash))throw Error('FILE')
+ return {version:v.version,env:v.env,hash:v.hash}
+ }
+ if(typeof p.target!=='string'||!/^v[0-9.]+-auto\.[0-9]+$/.test(p.target))throw Error('FILE')
+ const wire=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('')
+ const epoch=api.epoch()
+ const result=await api.publisher({action:'check-inventory',payload:{env:p.env,base:ref(p.base),companion:ref(p.companion),target:p.target,wire,bytes:file.size}},false)
+ if(epoch!==api.epoch()||result?.check!=='INVENTORY_ONLY'||result.target!==p.target||result.state!=='REBUILD_PENDING'||result.received!==false||result.restored!==false||result.publishable!==false)throw Error('UNCONFIRMED')
+ return '清單相符，尚未收件／待重建驗證，不可發布。'
+}
+const frame=document.querySelector('iframe'),file=document.querySelector('input'),btn=document.querySelector('button'),status=document.querySelector('output')
+const src='https://jason27252725-cpu.github.io/leaves-identity-sandbox/site-releases/sandbox/v29.53.05-auto.100006/candidates/core/index.html'
+if(top===self&&location.href==='https://jason27252725-cpu.github.io/leaves-identity-sandbox/admin/sandbox-preflight.html'){
+ frame.src=src
+ file.onchange=()=>{btn.disabled=!file.files.length;status.textContent='尚未預檢，不可發布。'}
+ btn.onclick=async()=>{
+  btn.disabled=file.disabled=true
+  try{
+   const w=frame.contentWindow,api=w.leavesIdentityApp?.api
+   if(w.location.href!==src||api?.person()?.role!=='owner'||!api.can('technical.release')){status.textContent='請先在下方登入沙盒最高管理員。';return}
+   status.textContent='正在核對清單…'
+   const msg=await checkPackage(file.files[0],api)
+   if(frame.contentWindow.leavesIdentityApp?.api!==api)throw Error('UNCONFIRMED')
+   status.textContent=msg
+  }catch(e){status.textContent='未通過預檢，請確認檔案、底稿與登入狀態。未送件，不可發布。'}
+  finally{btn.disabled=file.disabled=false}
+ }
+}
+</script></html>
