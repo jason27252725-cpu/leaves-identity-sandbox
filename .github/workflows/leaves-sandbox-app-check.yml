@@ -599,7 +599,14 @@ jobs:
           async function handleRelease({key,head,run,git,exchange,sleep,resume=false}){
            const saved={"parent":"abe327a0933f96262562b67de0f0b976651b9e32","prev":"f8bb5ba42d34c85a342d24f2aa40121927b55c26","guard":"0c796b4779b616ffeda703b894955c108847ca99","stage":"a962ef2c051b8548e55e205a136d224f4bd518e2","sub":"c2fa98cb0825ebf4d047e068a4bf36d28116ebe5","tree":"d670c3111c9a7ad683a05ce40315eee406bce7d6","original":"51679953911","key":"74-100005-100006-fe8d8d0f-1d3b5b72a7e335eba9f9f6326e38198b2aaa0caae95c54b33ce6d669546006bd","job":"sb-only-74-100005-100006-fe8d8d0f-abe327a0933f","target":"fe8d8d0f0d4e43a673cdd3759860cb34473b2d6b31e4e6d451b9d9533778b49d","pair":"3379a7db8209fefac10026b35db300feae30169822c344f2b944f299f2fcd2dc","core":"03347fc995e7e1f8c16446e1e4c2b04152068976c4d6d8aff1121572b0694bad","base":"54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2","oldguard":"f8bb5ba42d34c85a342d24f2aa40121927b55c26"}
            ensure(!resume&&key!==saved.key,'ARCHIVED')
-           const b=decode(key,head),end=Date.now()+540000
+           // A new approved run may finish this one staged receipt. Its job identity
+           // stays bound to the original parent, not to the worker installation.
+           const source={key:'75-100006-100010-c32496bf-cbd4ccb6dc1b61f1189e7dd6308c1c62c882330003e5ab89a670dea7b5b56959',
+            run:'51985441713',parent:'3dbe08c96d65e43ac4a8354c501a4d2a218ad0c7',
+            stage:'0aa940f63edfce91e8378e8c8023ac179466519e',tree:'76f32ae0dd75d1a9f4ca4709510a3ba43294aaf0',
+            guard:'400e897c88358582a03c11dd840e51a540f8526c'}
+           const finish=key===source.key
+           const b=decode(key,finish?source.parent:head),end=Date.now()+540000
            ensure(b.job!==saved.job,'ARCHIVED')
            const gitObject=(type,buf)=>createHash('sha1').update(type+' '+buf.length+'\0').update(buf).digest('hex')
            const file=(path,sha)=>({path,mode:'100644',type:'blob',sha})
@@ -617,8 +624,28 @@ jobs:
            const ref=async name=>{const r=await git('ref/heads/'+name);ensure(r.ref==='refs/heads/'+name&&r.object.type==='commit'&&oid(r.object.sha),'REF');return r.object.sha}
            const tree=entries=>gitObject('tree',Buffer.concat(entries.map(x=>Buffer.concat([Buffer.from(x.mode.replace(/^0/,'')+' '+x.path+'\0'),Buffer.from(x.sha,'hex')]))))
            const swap=(items,name,id)=>tree(items.map(x=>x.path===name?{...x,sha:id}:x))
-           const guard=await ref(P.guard)
-           const tip=await get('commits',head),root=tip.tree.sha
+           const liveGuard=await ref(P.guard)
+           const tip=await get('commits',b.parent),root=tip.tree.sha
+           let guard=liveGuard,installTree
+           if(finish){
+            ensure(validRun(run)&&run!==source.run&&liveGuard===source.guard,'RECEIPT')
+            const [installed,staged,receipt]=await Promise.all([head,source.stage,liveGuard].map(id=>get('commits',id)))
+            ensure(installed.parents.length===1&&installed.parents[0].sha===source.stage&&
+             staged.parents.length===1&&staged.parents[0].sha===b.parent&&staged.tree.sha===source.tree,'WRONG_BASE')
+            ensure(receipt.tree.sha===P.guardTree&&receipt.parents.length===2&&receipt.parents[1].sha===source.stage&&
+             receipt.message.startsWith('SB37 ["stage",'),'RECEIPT')
+            const mark=JSON.parse(receipt.message.slice(5))
+            ensure(Array.isArray(mark)&&mark.length===6&&mark[0]==='stage'&&mark[1]===b.parent&&mark[2]===source.stage&&
+             new Date(mark[3]).toISOString()===mark[3]&&/^[a-f0-9-]{36}$/.test(mark[4])&&hex(mark[5])&&
+             staged.message===b.job+' stage '+mark[4],'RECEIPT')
+            guard=receipt.parents[0].sha
+            installTree=installed.tree.sha
+            const [before,after]=await Promise.all([rows(source.tree),rows(installTree)])
+            // The Publisher separately pins the exact maintenance commit and files.
+            // Check here that the staged directory, pointer and public entry survive.
+            const retained=t=>tree(t.filter(v=>v.path!=='.github'&&v.path!=='sandbox-maintenance'))
+            ensure(tree(before)===source.tree&&tree(after)===installTree&&retained(before)===retained(after),'TREE')
+           }else ensure(liveGuard!==source.guard,'RECEIPT')
            const getBase=async()=>{
             const a=await rows(root), releases=await rows(await find(root,'site-releases')),sb=await rows(releases.find(x=>x.path==='sandbox').sha)
             ensure(!sb.some(x=>x.path===b.to),'OCCUPIED')
@@ -641,7 +668,7 @@ jobs:
             return {a,releases,sb,home,ptr,prior}
            }
            const base=await getBase()
-           let main=head,lock=guard,stageTree,activeTree,release,claim,art,started,nonce,previous,at,detail
+           let main=head,lock=liveGuard,stageTree,activeTree,release,claim,art,started,nonce,previous,at,detail
            async function stable(){
             const [m,g]=await Promise.all([ref('main'),ref(P.guard)])
             ensure(m===main&&g===lock,'SHIFT')
@@ -660,8 +687,9 @@ jobs:
            function maintenanceDelta(s,x,grant,files,m,core,pair,packedBytes){
             const paths=["src/modules/runtime/release-entry.mjs","src/modules/runtime/sandbox-html.mjs"]
             const bound=s.maintenance
-            ensure(grant&&grant.environment===31826241560&&grant.reviewer===250059375&&grant.receipt===once.receipt&&grant.plan===once.plan&&grant.run===run&&grant.key===key&&grant.job===x.job&&grant.head===head&&grant.attempt===1,'NO_OWNER_BINDING')
-            ensure(!resume&&x.key===key&&x.parent===head&&x.base===once.base&&x.target===once.target&&x.from===once.from&&x.to===once.to&&
+            ensure(grant&&grant.environment===31826241560&&grant.reviewer===250059375&&grant.receipt===once.receipt&&grant.plan===once.plan&&grant.run===run&&grant.key===key&&grant.job===x.job&&grant.head===b.parent&&grant.attempt===1,'NO_OWNER_BINDING')
+            if(finish)ensure(grant.installHead===head&&grant.sourceRun===source.run&&grant.stage===source.stage,'NO_OWNER_BINDING')
+            ensure(!resume&&x.key===key&&x.parent===b.parent&&x.base===once.base&&x.target===once.target&&x.from===once.from&&x.to===once.to&&
              x.revision===once.revision&&guard===once.guard&&tip.parents.length===1&&tip.parents[0].sha===once.head&&
              base.prior.operationId==="7f69b2147bf2e559bd4e7d368d8d1a4151a4985cc2c9456e9598d2177611d032"&&base.prior.manifestHash===once.base,'WRONG_BASE')
             ensure(bound.plan===once.plan&&bound.receipt===once.receipt&&Object.keys(bound).sort().join()==='files,plan,receipt'&&
@@ -687,7 +715,7 @@ jobs:
            async function prepare(s,content,maintenanceApproval){
             const x=bind(s)
             if(guard===saved.guard||guard==='ed5e7df39ab5a8f0ec5b522fc760d4aa7e8ba6c2')ensure(x.target===saved.target&&x.core===saved.core&&x.pair===saved.pair&&s.nextTree===saved.sub,'ARCHIVE_TARGET')
-            ensure(x.key===key&&s.parent===head&&base.prior.manifestHash===x.base&&s.size===content.length&&H(content)===s.payload,'FILE')
+            ensure(x.key===key&&s.parent===b.parent&&base.prior.manifestHash===x.base&&s.size===content.length&&H(content)===s.payload,'FILE')
             ensure(base.sb.find(v=>v.path===b.from)?.sha===s.oldTree,'OLD_TREE')
             const old=await git('trees/'+s.oldTree+'?recursive=1')
             const files=old.tree.filter(x=>x.type!=='tree').map(x=>[x.path,x.mode,x.type,x.sha]).sort(([a],[b])=>a<b?-1:a>b?1:0)
@@ -727,16 +755,17 @@ jobs:
             const {prior,home}=base
             // The entry must be unchanged. This commit only mirrors an existing Router selection.
             ensure(H(await read(home))==='150fe54a1691d131c9e02a264245e4002a4aa54db175c603749647b172baac50','ENTRY')
+            const previousCommit=finish?source.stage:main,base_tree=finish?installTree:stageTree
             const record=json({schema:1,environment:'sandbox',releaseId:b.to,entry:entry(b.to),manifestHash:art.x.target,
-             operationId:H(b.job+'/'+main),previousRootSha:home,previousCommit:main,previousReleaseId:b.from,
-             createdAt:at,history:[...prior.history.slice(-49),{operation:'publish',releaseId:b.to,previousCommit:main,createdAt:at}]})
-            const t=await rows(stageTree)
+             operationId:H(b.job+'/'+previousCommit),previousRootSha:home,previousCommit,previousReleaseId:b.from,
+             createdAt:at,history:[...prior.history.slice(-49),{operation:'publish',releaseId:b.to,previousCommit,createdAt:at}]})
+            const t=await rows(base_tree)
             activeTree=tree(t.map(v=>({...v,sha:v.path==='site-publishing'?tree([file('current.json',blob(record))]):v.sha})))
-            return {base_tree:stageTree,tree:[{path:P.current,mode:'100644',type:'blob',content:record.toString()}]}
+            return {base_tree,tree:[{path:P.current,mode:'100644',type:'blob',content:record.toString()}]}
            }
            await stable()
 
-           for(let i=0;i<slots.length;i++){
+           for(let i=finish?9:0;i<slots.length;i++){
             let msg
             while(Date.now()<end){
              msg=(await exchange({action:'take',key})).command
@@ -764,6 +793,12 @@ jobs:
             }
             let sha
             if(i===0)art=await prepare(c.spec,c.content,c.maintenanceApproval)
+            if(finish&&i===9){
+             ensure(c.spec?.maintenance&&c.maintenanceApproval,'NO_OWNER_BINDING')
+             art=await prepare(c.spec,c.content,c.maintenanceApproval)
+             ensure(stageTree===source.tree,'TREE')
+             await stable()
+            }
             if(i<3)sha=await post('blobs',{encoding:'base64',content:art.blobs[i].toString('base64')},art.edits[i].sha)
             else if(i===3)sha=await post('trees',{base_tree:art.s.oldTree,tree:art.treeEdits},art.s.nextTree)
             else if(i===4)sha=await post('trees',{base_tree:root,tree:[{path:dir(b.to).slice(0,-1),mode:'040000',type:'tree',sha:art.s.nextTree}]},stageTree)
