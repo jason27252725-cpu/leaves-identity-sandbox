@@ -1,2 +1,1 @@
-// Sandbox maintenance unavailable. No runtime capabilities.
-export {};
+export const files=Object.freeze({"src/modules/runtime/release-entry.mjs":"2590a5dd2c9e16d2287cf7a95a28d951fc3e600e3c26aed32469a4b01d573e15","src/modules/runtime/sandbox-html.mjs":"05904d5de872dcba5663e7b29376875d644f7d443124da80c17ed729546d3c86"})
