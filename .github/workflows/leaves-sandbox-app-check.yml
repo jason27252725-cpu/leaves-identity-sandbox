@@ -13,6 +13,7 @@ run-name: "Sandbox | ${{ inputs.scope }} | ${{ inputs.binding }}"
           - sandbox-write-check
           - github-receipt-s50
           - publish-sandbox
+          - stage-sandbox-maintenance
           - first-clean-cutover
       cutover_job:
         description: Existing scoped Publisher cutover ticket
@@ -382,7 +383,7 @@ jobs:
           NODE
 
   publishSandbox:
-    if: inputs.scope == 'publish-sandbox'
+    if: inputs.scope == 'publish-sandbox' || inputs.scope == 'stage-sandbox-maintenance'
     needs: origin
     permissions:
       contents: read
@@ -496,7 +497,7 @@ jobs:
         working-directory: .github/maintenance/clean-cutover/
         run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
       - name: Publish approved Core to sandbox and revoke grant
-        if: inputs.scope == 'publish-sandbox'
+        if: inputs.scope == 'publish-sandbox' || inputs.scope == 'stage-sandbox-maintenance'
         shell: bash
         env:
           LEAVES_SANDBOX_BINDING: ${{ vars.LEAVES_SANDBOX_BINDING }}
@@ -611,7 +612,7 @@ jobs:
            return {...b,base,target,core:s.after,pair:s.paired}
           }
 
-          async function handleRelease({key,head,run,git,exchange,sleep,deliver,resume=false}){
+          async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=false,resume=false}){
            const saved={"parent":"abe327a0933f96262562b67de0f0b976651b9e32","prev":"f8bb5ba42d34c85a342d24f2aa40121927b55c26","guard":"0c796b4779b616ffeda703b894955c108847ca99","stage":"a962ef2c051b8548e55e205a136d224f4bd518e2","sub":"c2fa98cb0825ebf4d047e068a4bf36d28116ebe5","tree":"d670c3111c9a7ad683a05ce40315eee406bce7d6","original":"51679953911","key":"74-100005-100006-fe8d8d0f-1d3b5b72a7e335eba9f9f6326e38198b2aaa0caae95c54b33ce6d669546006bd","job":"sb-only-74-100005-100006-fe8d8d0f-abe327a0933f","target":"fe8d8d0f0d4e43a673cdd3759860cb34473b2d6b31e4e6d451b9d9533778b49d","pair":"3379a7db8209fefac10026b35db300feae30169822c344f2b944f299f2fcd2dc","core":"03347fc995e7e1f8c16446e1e4c2b04152068976c4d6d8aff1121572b0694bad","base":"54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2","oldguard":"f8bb5ba42d34c85a342d24f2aa40121927b55c26"}
            ensure(!resume&&key!==saved.key,'ARCHIVED')
            // A new approved run may finish this one staged receipt. Its job identity
@@ -621,6 +622,7 @@ jobs:
             stage:'0aa940f63edfce91e8378e8c8023ac179466519e',tree:'76f32ae0dd75d1a9f4ca4709510a3ba43294aaf0',
             guard:'400e897c88358582a03c11dd840e51a540f8526c'}
            const finish=key===source.key
+           ensure(!stageOnly||!finish,'NO_OWNER_BINDING')
            const b=decode(key,finish?source.parent:head),end=Date.now()+540000
            ensure(b.job!==saved.job,'ARCHIVED')
            const gitObject=(type,buf)=>createHash('sha1').update(type+' '+buf.length+'\0').update(buf).digest('hex')
@@ -732,6 +734,36 @@ jobs:
             return {extra,rebuilt}
            }
            
+           async function prepareFull(s,x,grant,files,m,pair,core){
+            const paths=["candidates/core/index.html","candidates/modules/modules-manifest.json","candidates/modules/workforce/0.1.0-alpha.43/.leaves-update.json","candidates/modules/workforce/0.1.0-alpha.43/company-form.mjs","candidates/modules/workforce/0.1.0-alpha.43/form-layouts.mjs","candidates/modules/workforce/0.1.0-alpha.43/settlement.mjs","site-manifest.json","src/modules/runtime/bundled-modules.mjs","src/modules/runtime/login-success.js","src/modules/runtime/promotion-package.json","src/modules/runtime/sandbox-html.mjs","src/modules/workforce/company-form.mjs","src/modules/workforce/form-layouts.mjs","src/modules/workforce/settlement.mjs"],payload=grant?.clean,scope=s.maintenance
+            const exact=(v,list)=>JSON.stringify(Object.keys(v??{}).sort())===JSON.stringify(list)
+            ensure(stageOnly&&!finish&&grant?.environment==='sandbox'&&grant.attempt===1&&grant.run===run&&grant.job===b.job&&
+             grant.key===key&&grant.parent===b.parent&&hex(grant.plan)&&grant.plan===scope?.plan&&
+             exact(grant.before,paths)&&exact(scope.files,paths)&&exact(payload,paths.filter(k=>k!==P.core)),'NO_OWNER_BINDING')
+            const decoded=new Map([[P.core,core]])
+            for(const p of paths){
+             const bytes=p===P.core?core:Buffer.from(payload[p],'base64')
+             ensure(bytes.length>0&&bytes.length<=8388608&&Buffer.from(bytes.toString()).equals(bytes)&&
+              (p===P.core||bytes.toString('base64')===payload[p])&&H(bytes)===scope.files[p]&&
+              hex(grant.before[p])&&scope.files[p]!==grant.before[p],'FILE_SCOPE')
+             const old=files.filter(v=>v[0]===p)
+             ensure(old.length===1&&old[0][1]==='100644'&&old[0][2]==='blob','FILE_BASE')
+             if(p==='candidates/modules/workforce/0.1.0-alpha.43/.leaves-update.json')ensure(H(await read(old[0][3]))===grant.before[p],'METADATA_BASE')
+             else if(p!==P.manifest)ensure(m.files.filter(f=>f.path===p&&f.sha256===grant.before[p]).length===1,'FILE_BASE')
+             decoded.set(p,bytes)
+            }
+            ensure(grant.before[P.manifest]===x.base&&grant.before[P.pair]===H(pair)&&scope.files[P.manifest]===x.target,'BASE')
+            const rebuilt=decoded.get(P.pair),obj=JSON.parse(rebuilt)
+            const inner=JSON.parse(gunzipSync(Buffer.from(obj.gzip,'base64'),{maxOutputLength:16777216}))
+            ensure(inner.manifest?.releaseId===x.to&&Array.isArray(inner.files),'PAIR')
+            const manifest=decoded.get(P.manifest),next=JSON.parse(manifest)
+            ensure(next.releaseId===x.to&&next.environment===P.environment&&next.entry===P.core&&next.files.length===m.files.length,'MANIFEST')
+            for(const old of m.files){
+             const row=next.files.filter(t=>t.path===old.path),v=decoded.get(old.path)
+             ensure(row.length===1&&(v?row[0].sha256===H(v)&&row[0].bytes===v.length:JSON.stringify(row[0])===JSON.stringify(old)),'MANIFEST_SCOPE')
+            }
+            return {manifest,rebuilt,extra:[...decoded].filter(([p])=>![P.manifest,P.core,P.pair].includes(p))}
+           }
            async function prepare(s,content,maintenanceApproval){
             const x=bind(s)
             if(guard===saved.guard||guard==='ed5e7df39ab5a8f0ec5b522fc760d4aa7e8ba6c2')ensure(x.target===saved.target&&x.core===saved.core&&x.pair===saved.pair&&s.nextTree===saved.sub,'ARCHIVE_TARGET')
@@ -750,17 +782,20 @@ jobs:
             let packed=Buffer.from(JSON.stringify({gzip:gzip.toString('base64')}))
             const core=gunzipSync(Buffer.from(content,'base64'),{maxOutputLength:s.coreBytes})
             let extra=[]
-            if(Object.hasOwn(s,'maintenance')){
+            let prepared
+            if(stageOnly){
+             prepared=await prepareFull(s,x,maintenanceApproval,files,m,pair,core);extra=prepared.extra;packed=prepared.rebuilt
+            }else if(Object.hasOwn(s,'maintenance')){
              const delta=maintenanceDelta(s,x,maintenanceApproval,files,m,core,pair,packed)
              packed=delta.rebuilt;extra=delta.extra
             }
             ensure(core.length===s.coreBytes&&H(core)===s.after&&H(packed)===s.paired&&core.includes("const SITE_VERSION = '"+x.to+"';"),'HASH')
             for(const [p,bytes] of [[P.core,core],[P.pair,packed],...extra]){
-             const hits=m.files.filter(v=>v.path===p);ensure(hits.length===1,'PATH')
+             if(stageOnly&&p==='candidates/modules/workforce/0.1.0-alpha.43/.leaves-update.json')continue;const hits=m.files.filter(v=>v.path===p);ensure(hits.length===1,'PATH')
              Object.assign(hits[0],{sha256:H(bytes),bytes:bytes.length})
             }
             m.releaseId=x.to
-            const manifest=json(m)
+            const manifest=prepared?.manifest??json(m)
             ensure(manifest.length===s.manifestBytes&&H(manifest)===x.target,'TARGET')
             const blobs=[core,packed,manifest],edits=[P.core,P.pair,P.manifest].map((p,i)=>file(p,blob(blobs[i])))
             for(const [p,v] of extra)edits.push(file(p,blob(v)))
@@ -769,7 +804,24 @@ jobs:
             const sb=tree([...base.sb,{path:x.to,sha:s.nextTree,mode:'040000',type:'tree'}].sort((a,b)=>Buffer.compare(Buffer.from(a.path+(a.type==='tree'?'/':'')),Buffer.from(b.path+(b.type==='tree'?'/':'')))))
             stageTree=swap(base.a,'site-releases',swap(base.releases,'sandbox',sb))
             const treeEdits=edits.map((e,i)=>i<3?e:{path:e.path,type:e.type,mode:e.mode,content:extra[i-3][1].toString()})
-            return {blobs,edits,s,x,treeEdits}
+            let caseFile
+            if(stageOnly){
+             const branch=async(t,n)=>rows(await find(t,n))
+             const gitHub=await find(root,'.github'),maintenance=await find(gitHub,'maintenance'),clean=await find(maintenance,'clean-cutover')
+             const items=await rows(clean)
+             ensure(!items.some(o=>o.path==='first-case.json'),'OCCUPIED')
+             const current={schema:1,environment:'sandbox',releaseId:x.to,entry:entry(x.to),manifestHash:x.target,
+               previousRootSha:base.home,previousReleaseId:x.from,history:base.prior.history.slice(-49)}
+             const bytes=json({job:b.job,parent:b.parent,prepare:run,spec:x.digest,
+              base:{releaseId:x.from,manifestHash:x.base,revision:x.revision},
+              target:{releaseId:x.to,manifestHash:x.target,revision:x.revision+1},current})
+             const order=o=>Buffer.from(o.path+(o.type==='tree'?'/':''))
+             const next=tree([...items,file('first-case.json',blob(bytes))].sort((a,b)=>Buffer.compare(order(a),order(b))))
+             const updated=swap(await rows(gitHub),'maintenance',swap(await rows(maintenance),'clean-cutover',next))
+             stageTree=swap(base.a.map(o=>o.path==='.github'?{...o,sha:updated}:o),'site-releases',swap(base.releases,'sandbox',sb))
+             caseFile={path:'.github/maintenance/clean-cutover/first-case.json',mode:'100644',type:'blob',content:bytes.toString()}
+            }
+            return {blobs,edits,s,x,treeEdits,caseFile}
            }
            async function pointer(){
             const {prior,home}=base
@@ -786,7 +838,7 @@ jobs:
            }
            await stable()
 
-           for(let i=finish?9:0;i<slots.length;i++){
+           for(let i=finish?9:0;i<(stageOnly?9:slots.length);i++){
             let msg
             while(Date.now()<end){
              msg=(await exchange({action:'take',key})).command
@@ -813,6 +865,7 @@ jobs:
              ensure(typeof nonce==='string'&&/^[a-f0-9-]{36}$/.test(nonce)&&new Date(at).toISOString()===at,'ID')
             }
             let sha
+            if(stageOnly)ensure(c.maintenanceStage===true,"HOLD")
             if(i===0)art=await prepare(c.spec,c.content,c.maintenanceApproval)
             if(finish&&i===9){
              ensure(c.spec?.maintenance&&c.maintenanceApproval,'NO_OWNER_BINDING')
@@ -822,7 +875,7 @@ jobs:
             }
             if(i<3)sha=await post('blobs',{encoding:'base64',content:art.blobs[i].toString('base64')},art.edits[i].sha)
             else if(i===3)sha=await post('trees',{base_tree:art.s.oldTree,tree:art.treeEdits},art.s.nextTree)
-            else if(i===4)sha=await post('trees',{base_tree:root,tree:[{path:dir(b.to).slice(0,-1),mode:'040000',type:'tree',sha:art.s.nextTree}]},stageTree)
+            else if(i===4)sha=await post('trees',{base_tree:root,tree:[{path:dir(b.to).slice(0,-1),mode:'040000',type:'tree',sha:art.s.nextTree},...(stageOnly?[art.caseFile]:[])]},stageTree)
             else if(i===9){const change=await pointer();sha=await post('trees',change,activeTree)}
             else if(i===5||i===10){
              await stable()
@@ -857,7 +910,7 @@ jobs:
              sha=expected
             }
             await exchange({action:'ack',key,slot:c.slot,digest,sha})
-            if(!finish&&(i===8||i===13)){
+            if(!stageOnly&&!finish&&(i===8||i===13)){
              ensure(!art.s.maintenance&&typeof deliver==='function','HOLD')
              if(i===8)stageSha=main
              await stable()
@@ -871,7 +924,7 @@ jobs:
           async function serveApproved(e,temporary,send=fetch,sleep=ms=>new Promise(r=>setTimeout(r,ms))){
            const run=e.GITHUB_RUN_ID
            const audience='https://'+P.project+'.supabase.co/functions/v1/leaves-website-publisher/sandbox-core'
-           ensure(validRun(run)&&['publish-sandbox'].includes(e.CHECK_MODE))
+           ensure(validRun(run)&&['publish-sandbox','stage-sandbox-maintenance'].includes(e.CHECK_MODE))
            const api='https://api.github.com/repos/'+P.repo+'/'
            async function call(url,auth,method='GET',body){
             const response=await send(url,{method,redirect:'error',headers:{...(auth?{Authorization:'Bearer '+auth}:{}),Accept:'application/vnd.github+json','Content-Type':'application/json','User-Agent':'LEAVES-S52'},signal:AbortSignal.timeout(16000),...(body?{body:JSON.stringify(body)}:{})})
@@ -912,8 +965,8 @@ jobs:
             return jwt
            }
           const {ordinary}=await import('./.github/maintenance/clean-cutover/delivery.mjs')
-          const deliver=ordinary(e)
-          return handleRelease({deliver,key:e.RELEASE_BINDING,head:e.GITHUB_SHA,run,git,exchange,sleep,resume:false})
+          const deliver=e.CHECK_MODE==='stage-sandbox-maintenance'?undefined:ordinary(e)
+          return handleRelease({deliver,key:e.RELEASE_BINDING,head:e.GITHUB_SHA,run,git,exchange,sleep,stageOnly:e.CHECK_MODE==='stage-sandbox-maintenance',resume:false})
           }
           async function inspectWriter(jwt,initial){
             let temporary
@@ -974,13 +1027,13 @@ jobs:
               }
             }
             requireMatch(await confirmInstall(jwt)===initial,'STOP_CHANGED')
-            if(['publish-sandbox'].includes(e.CHECK_MODE)){
+            if(['publish-sandbox','stage-sandbox-maintenance'].includes(e.CHECK_MODE)){
               await inspectWriter(jwt,initial)
             }
           }
           // Only fixed diagnostics may reach log output. Never relay errors or returned data.
           try {
-            requireMatch(['publish-sandbox'].includes(e.CHECK_MODE),'STOP_SCOPE')
+            requireMatch(['publish-sandbox','stage-sandbox-maintenance'].includes(e.CHECK_MODE),'STOP_SCOPE')
             await check(signedIdentity())
 
             console.log(JSON.stringify(gitReceipt));console.log('GIT_RECEIPTS_CONFIRMED | GRANT_REVOKED | CHECK_ROUTE_AND_PAGES_SEPARATELY')

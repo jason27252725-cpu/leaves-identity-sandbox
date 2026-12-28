@@ -26,6 +26,7 @@ export function assembleReviewed({head,meta,prior,data,run,home,workflowBlob,sca
 export function readReviewedCutover(env){
  atHead(env);
  const head=env.GITHUB_SHA,meta=JSON.parse(blob(head,'.github/maintenance/clean-cutover/first-case.json'));
+ must(/^[1-9][0-9]{1,19}$/.test(meta.prepare)&&meta.prepare!==env.GITHUB_RUN_ID,"ORIGINAL_RUN");
  const reviewed=assembleReviewed({head,meta,prior:JSON.parse(blob(head,'site-publishing/current.json')),data:readRelease(head,meta.target.releaseId),
    run:env.GITHUB_RUN_ID,home:blob(head,'index.html'),workflowBlob:gitId('blob',blob(head,file)),scan:matcher()});
  must(env.LEAVES_CUTOVER_JOB===meta.job&&reviewed.dispatch===env.LEAVES_CUTOVER_BINDING,'PROPOSAL_CHANGED');
