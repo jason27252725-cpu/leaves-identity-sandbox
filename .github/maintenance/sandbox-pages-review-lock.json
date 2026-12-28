@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "repository": "jason27252725-cpu/leaves-identity-sandbox",
+  "environment": "sandbox",
+  "reviewedBase": "58c8b012f626eb258c901bd80c458566195acac8",
+  "base": {
+    "release": "v29.53.05-auto.100015",
+    "manifest": "98066ec97f49668fcd6c1bc368dc3e9a8b547963013fbbf15aa012e7d8048ac2",
+    "count": 184,
+    "inventory": "dcd4984401e2df62442b112a6f0e840620b585a1bb586045a05a796ca9bbb28c"
+  },
+  "pages": {
+    "release": "v29.53.05-auto.752119",
+    "manifest": "1ff547faa343ce94d3c8af89cefa0fd7ee4167e6b1f2ca5ffc99b44fa55d8394",
+    "count": 188,
+    "inventory": "f5f9f2db858dde17f8a70ff02a04116afa64d8ff0ac195b2b457b02b3b850942",
+    "embeddedCount": 181,
+    "embeddedInventory": "f55c3df8797dbe20971062ea029d25a365afbd55a58ad13a838ae0f7521da77e"
+  }
+}

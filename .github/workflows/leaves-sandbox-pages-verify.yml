@@ -1,0 +1,213 @@
+name: Verify sandbox Pages files
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Optional existing commit containing the exact reviewed Pages tree
+        type: string
+        required: false
+        default: ''
+
+permissions: {}
+
+jobs:
+  verify:
+    if: ${{ github.repository == 'jason27252725-cpu/leaves-identity-sandbox' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      REVIEW_CANDIDATE: ${{ inputs.candidate_sha }}
+    steps:
+      - name: Compare the sandbox base and optional reviewed Pages tree
+        shell: bash
+        run: |
+          node --input-type=module <<'LEAVES_VERIFY'
+          import { createHash } from 'node:crypto';
+          import { execFileSync } from 'node:child_process';
+          import { mkdtempSync } from 'node:fs';
+          import { tmpdir } from 'node:os';
+          import { join } from 'node:path';
+          import { gunzipSync } from 'node:zlib';
+          
+          const repository = 'jason27252725-cpu/leaves-identity-sandbox';
+          const origin = 'https://github.com/' + repository + '.git';
+          const main = 'refs/heads/main';
+          const lockPath = '.github/maintenance/sandbox-pages-review-lock.json';
+          const pointerPath = 'site-publishing/current.json';
+          const corePath = 'candidates/core/index.html';
+          const packagePath = 'src/modules/runtime/promotion-package.json';
+          const oid = /^[a-f0-9]{40}$/;
+          const digest = /^[a-f0-9]{64}$/;
+          const release = /^v\d+\.\d+\.\d+-auto\.[1-9]\d{5}$/;
+          const limit = 8 * 1024 * 1024;
+          const treeLimit = 12 * 1024 * 1024;
+          
+          function requireCheck(condition, code) {
+            if (!condition) throw new Error(code);
+          }
+          
+          const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+          const inventory = files => [...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+            .map(([path, value]) => ({ path, bytes: value.length, sha256: sha(value) }));
+          const inventoryHash = files => sha(JSON.stringify(inventory(files)));
+          const prefixFor = version => 'site-releases/sandbox/' + version + '/';
+          const entryFor = version => prefixFor(version) + corePath;
+          const safePath = path => typeof path === 'string' && path.length <= 512 &&
+            path.split('/').every(part => /^[A-Za-z0-9._-]+$/.test(part) && part !== '.' && part !== '..');
+          
+          function parseJson(bytes, code) {
+            requireCheck(Buffer.isBuffer(bytes) && bytes.length <= limit, code);
+            try { return JSON.parse(bytes.toString('utf8')); }
+            catch { throw new Error(code); }
+          }
+          
+          function verifyPointer(value, expected, code) {
+            requireCheck(value?.schema === 1 && value.environment === 'sandbox' &&
+              value.releaseId === expected.release && value.manifestHash === expected.manifest &&
+              value.entry === entryFor(expected.release), code);
+          }
+          
+          function verifyLock(value) {
+            requireCheck(value?.schema === 1 && value.repository === repository &&
+              value.environment === 'sandbox' && oid.test(value.reviewedBase) &&
+              value.base && value.pages &&
+              [value.base, value.pages].every(record => release.test(record.release) &&
+                digest.test(record.manifest) && digest.test(record.inventory) &&
+                Number.isSafeInteger(record.count) && record.count > 0 && record.count <= 1024) &&
+              digest.test(value.pages.embeddedInventory) &&
+              Number.isSafeInteger(value.pages.embeddedCount) && value.pages.embeddedCount > 0 &&
+              value.pages.embeddedCount <= 1024, 'REVIEW_LOCK');
+          }
+          
+          function embeddedFiles(wrapped) {
+            const wrapper = parseJson(wrapped, 'PAIR_FORMAT');
+            requireCheck(typeof wrapper?.gzip === 'string', 'PAIR_FORMAT');
+            const compressed = Buffer.from(wrapper.gzip, 'base64');
+            requireCheck(compressed.toString('base64') === wrapper.gzip, 'PAIR_FORMAT');
+            let bytes;
+            try { bytes = gunzipSync(compressed, { maxOutputLength: limit }); }
+            catch { throw new Error('PAIR_FORMAT'); }
+            const bundle = parseJson(bytes, 'PAIR_FORMAT');
+            requireCheck(Array.isArray(bundle?.files) && bundle.files.length <= 1024, 'PAIR_FORMAT');
+            const files = new Map();
+            for (const item of bundle.files) {
+              requireCheck(safePath(item?.path) && !files.has(item.path) &&
+                typeof item.base64 === 'string', 'PAIR_FORMAT');
+              const content = Buffer.from(item.base64, 'base64');
+              requireCheck(content.toString('base64') === item.base64, 'PAIR_FORMAT');
+              files.set(item.path, content);
+            }
+            return { files, release: bundle.manifest?.releaseId, environment: bundle.manifest?.environment };
+          }
+          
+          export function verify({ lock, readMain, readCandidate }) {
+            verifyLock(lock);
+            verifyPointer(parseJson(readMain(pointerPath).get(pointerPath), 'BASE_POINTER'), lock.base, 'BASE_POINTER');
+            const baseFiles = readMain(prefixFor(lock.base.release));
+            requireCheck(baseFiles.has(prefixFor(lock.base.release) + 'site-manifest.json') &&
+              baseFiles.has(entryFor(lock.base.release)) &&
+              baseFiles.size === lock.base.count &&
+              sha(baseFiles.get(prefixFor(lock.base.release) + 'site-manifest.json')) === lock.base.manifest &&
+              inventoryHash(baseFiles) === lock.base.inventory, 'BASE_FILES');
+          
+            if (!readCandidate) return { baseCount: baseFiles.size, pagesCount: null };
+            const pagesFiles = readCandidate();
+            requireCheck(pagesFiles.size === lock.pages.count &&
+              inventoryHash(pagesFiles) === lock.pages.inventory, 'PAGES_INVENTORY');
+            verifyPointer(parseJson(pagesFiles.get(pointerPath), 'PAGES_POINTER'), lock.pages, 'PAGES_POINTER');
+            const prefix = prefixFor(lock.pages.release);
+            requireCheck(pagesFiles.has('index.html') && pagesFiles.has('.nojekyll') &&
+              pagesFiles.has(entryFor(lock.pages.release)) && pagesFiles.has(prefix + 'site-manifest.json') &&
+              sha(pagesFiles.get(prefix + 'site-manifest.json')) === lock.pages.manifest, 'PAGES_FILES');
+            const embedded = embeddedFiles(pagesFiles.get(prefix + packagePath));
+            requireCheck(embedded.release === lock.pages.release && embedded.environment === 'stable' &&
+              embedded.files.size === lock.pages.embeddedCount &&
+              inventoryHash(embedded.files) === lock.pages.embeddedInventory, 'PAIR_INVENTORY');
+            return { baseCount: baseFiles.size, pagesCount: pagesFiles.size, embeddedCount: embedded.files.size };
+          }
+          
+          export function checkDispatch({ repo, event, ref, commit, candidate = '' }) {
+            requireCheck(repo === repository && event === 'workflow_dispatch' && ref === main &&
+              oid.test(commit) && (candidate === '' || oid.test(candidate)), 'DISPATCH_SCOPE');
+          }
+          
+          function git(cwd, args) {
+            try {
+              return execFileSync('git', [
+                '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always',
+                '-c', 'http.followRedirects=false', '-c', 'credential.helper=', ...args
+              ], {
+                cwd, timeout: 120000, maxBuffer: limit,
+                stdio: ['ignore', 'pipe', 'pipe'],
+                env: { PATH: process.env.PATH, HOME: cwd, XDG_CONFIG_HOME: cwd, LANG: 'C',
+                  GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' }
+              });
+            } catch {
+              throw new Error('GIT_READ');
+            }
+          }
+          
+          function treeReader(cwd, commit) {
+            return (scope = '') => {
+              const pathspec = scope ? ['--', scope] : [];
+              const raw = git(cwd, ['ls-tree', '-rlz', '--full-tree', commit, ...pathspec]);
+              const paths = raw.toString('utf8').split('\0');
+              requireCheck(paths.pop() === '' && paths.length > 0 && paths.length <= 1024, 'GIT_TREE');
+              const files = new Map();
+              let total = 0;
+              for (const row of paths) {
+                const record = /^100(?:644|755) blob ([a-f0-9]{40}) +([0-9]+)\t(.+)$/.exec(row);
+                requireCheck(record && safePath(record[3]) && !files.has(record[3]) &&
+                  (!scope || (scope.endsWith('/') ? record[3].startsWith(scope) : record[3] === scope)), 'GIT_TREE');
+                const size = Number(record[2]);
+                total += size;
+                requireCheck(Number.isSafeInteger(size) && total <= treeLimit, 'GIT_TREE_LIMIT');
+                const blob = git(cwd, ['cat-file', 'blob', record[1]]);
+                requireCheck(blob.length === size, 'GIT_TREE');
+                files.set(record[3], blob);
+              }
+              return files;
+            };
+          }
+          
+          export function run(env) {
+            const commit = env.GITHUB_SHA;
+            const candidate = env.REVIEW_CANDIDATE || '';
+            checkDispatch({ repo: env.GITHUB_REPOSITORY, event: env.GITHUB_EVENT_NAME,
+              ref: env.GITHUB_REF, commit, candidate });
+          
+            // The disposable runner stores the read-only fetch locally. No tree is checked out or executed.
+            const dir = mkdtempSync(join(tmpdir(), 'leaves-pages-review-'));
+            const head = () => git(dir, ['ls-remote', '--refs', '--exit-code', origin, main]).toString().trim();
+            const expectedHead = commit + '\t' + main;
+            requireCheck(head() === expectedHead, 'MAIN_DRIFT');
+            git(dir, ['init', '--bare', '--template=']);
+            git(dir, ['fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules', origin, commit]);
+            const readMain = treeReader(dir, commit);
+            const lock = parseJson(readMain(lockPath).get(lockPath), 'REVIEW_LOCK');
+            verifyLock(lock);
+            if (candidate) {
+              git(dir, ['fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules', origin, candidate]);
+            }
+            const result = verify({ lock, readMain, readCandidate: candidate ? treeReader(dir, candidate) : null });
+            requireCheck(head() === expectedHead, 'MAIN_DRIFT');
+            return result;
+          }
+          
+          export function report(env, log = console.log) {
+            const safeCodes = new Set([
+              'DISPATCH_SCOPE', 'MAIN_DRIFT', 'REVIEW_LOCK', 'GIT_READ', 'GIT_TREE', 'GIT_TREE_LIMIT',
+              'BASE_POINTER', 'BASE_FILES', 'PAGES_POINTER', 'PAGES_INVENTORY', 'PAGES_FILES',
+              'PAIR_FORMAT', 'PAIR_INVENTORY'
+            ]);
+            try {
+              const result = run(env);
+              log(JSON.stringify({ status: 'VERIFIED_READ_ONLY', ...result }));
+              return 0;
+            } catch (error) {
+              log(JSON.stringify({ status: 'STOP', reason: safeCodes.has(error?.message) ? error.message : 'VERIFY_FAILED' }));
+              return 1;
+            }
+          }
+          process.exitCode = report(process.env);
+          LEAVES_VERIFY
