@@ -13,6 +13,11 @@ run-name: "Sandbox | ${{ inputs.scope }} | ${{ inputs.binding }}"
           - sandbox-write-check
           - github-receipt-s50
           - publish-sandbox
+          - first-clean-cutover
+      cutover_job:
+        description: Existing scoped Publisher cutover ticket
+        type: string
+        required: false
       binding:
         description: 'Publisher binding (revision-from-to-target8-spec256). Leave blank for metadata.'
         required: false
@@ -381,6 +386,8 @@ jobs:
     needs: origin
     permissions:
       contents: read
+      actions: read
+      pages: write
       id-token: write
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -481,12 +488,20 @@ jobs:
             console.log('SANDBOX_IDENTITY_AND_APPROVAL_OK | '+run+' | '+e.GITHUB_SHA+' | NO_WRITE_IN_THIS_STEP')
           }catch{console.error('STOP_'+stage);process.exitCode=1}
           NODE
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Prepare locked artifact client without lifecycle scripts
+        working-directory: .github/maintenance/clean-cutover/
+        run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
       - name: Publish approved Core to sandbox and revoke grant
         if: inputs.scope == 'publish-sandbox'
         shell: bash
         env:
           LEAVES_SANDBOX_BINDING: ${{ vars.LEAVES_SANDBOX_BINDING }}
           CHECK_MODE: ${{ inputs.scope }}
+          GITHUB_TOKEN: ${{ github.token }}
           LEAVES_SANDBOX_APP_PEM: ${{ secrets.LEAVES_SANDBOX_APP_PEM }}
         run: |
           node --input-type=module <<'NODE'
@@ -596,7 +611,7 @@ jobs:
            return {...b,base,target,core:s.after,pair:s.paired}
           }
 
-          async function handleRelease({key,head,run,git,exchange,sleep,resume=false}){
+          async function handleRelease({key,head,run,git,exchange,sleep,deliver,resume=false}){
            const saved={"parent":"abe327a0933f96262562b67de0f0b976651b9e32","prev":"f8bb5ba42d34c85a342d24f2aa40121927b55c26","guard":"0c796b4779b616ffeda703b894955c108847ca99","stage":"a962ef2c051b8548e55e205a136d224f4bd518e2","sub":"c2fa98cb0825ebf4d047e068a4bf36d28116ebe5","tree":"d670c3111c9a7ad683a05ce40315eee406bce7d6","original":"51679953911","key":"74-100005-100006-fe8d8d0f-1d3b5b72a7e335eba9f9f6326e38198b2aaa0caae95c54b33ce6d669546006bd","job":"sb-only-74-100005-100006-fe8d8d0f-abe327a0933f","target":"fe8d8d0f0d4e43a673cdd3759860cb34473b2d6b31e4e6d451b9d9533778b49d","pair":"3379a7db8209fefac10026b35db300feae30169822c344f2b944f299f2fcd2dc","core":"03347fc995e7e1f8c16446e1e4c2b04152068976c4d6d8aff1121572b0694bad","base":"54b9b64cc227400cf688b469fee5a46ddfb3ac0d2bec9758cc56765462d463b2","oldguard":"f8bb5ba42d34c85a342d24f2aa40121927b55c26"}
            ensure(!resume&&key!==saved.key,'ARCHIVED')
            // A new approved run may finish this one staged receipt. Its job identity
@@ -672,6 +687,7 @@ jobs:
             return {a,releases,sb,home,ptr,prior}
            }
            const base=await getBase()
+           let publicPointer,stageSha
            let main=head,lock=liveGuard,stageTree,activeTree,release,claim,art,started,nonce,previous,at,detail
            async function stable(){
             const [m,g]=await Promise.all([ref('main'),ref(P.guard)])
@@ -763,7 +779,8 @@ jobs:
             const record=json({schema:1,environment:'sandbox',releaseId:b.to,entry:entry(b.to),manifestHash:art.x.target,
              operationId:H(b.job+'/'+previousCommit),previousRootSha:home,previousCommit,previousReleaseId:b.from,
              createdAt:at,history:[...prior.history.slice(-49),{operation:'publish',releaseId:b.to,previousCommit,createdAt:at}]})
-            const t=await rows(base_tree)
+            publicPointer=JSON.parse(record)
+           const t=await rows(base_tree)
             activeTree=tree(t.map(v=>({...v,sha:v.path==='site-publishing'?tree([file('current.json',blob(record))]):v.sha})))
             return {base_tree,tree:[{path:P.current,mode:'100644',type:'blob',content:record.toString()}]}
            }
@@ -840,6 +857,13 @@ jobs:
              sha=expected
             }
             await exchange({action:'ack',key,slot:c.slot,digest,sha})
+            if(!finish&&(i===8||i===13)){
+             ensure(!art.s.maintenance&&typeof deliver==='function','HOLD')
+             if(i===8)stageSha=main
+             await stable()
+             await deliver({kind:i===8?'ordinary-stage':'ordinary-final',job:b.job,run,head,stageSha,sourceSha:main,current:i===8?base.prior:publicPointer,spec:art.s,blobs:art.blobs})
+             await stable()
+            }
            }
            await stable()
            return {kind:'git-only',job:b.job,run,target:b.to,head:main,guard:lock}
@@ -887,7 +911,9 @@ jobs:
             expires=Date.now()+90000
             return jwt
            }
-          return handleRelease({key:e.RELEASE_BINDING,head:e.GITHUB_SHA,run,git,exchange,sleep,resume:false})
+          const {ordinary}=await import('./.github/maintenance/clean-cutover/delivery.mjs')
+          const deliver=ordinary(e)
+          return handleRelease({deliver,key:e.RELEASE_BINDING,head:e.GITHUB_SHA,run,git,exchange,sleep,resume:false})
           }
           async function inspectWriter(jwt,initial){
             let temporary
@@ -965,3 +991,59 @@ jobs:
             process.exitCode=1
           }
           NODE
+  cutover-preflight:
+    if: inputs.scope == 'first-clean-cutover'
+    needs: origin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      ready: ${{ steps.bind.outputs.ready }}
+      fingerprint: ${{ steps.bind.outputs.fingerprint }}
+    env:
+      LEAVES_CUTOVER_JOB: ${{ inputs.cutover_job }}
+      LEAVES_CUTOVER_BINDING: ${{ inputs.binding }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify native cutover bindings before asking for approval
+        id: bind
+        run: node .github/maintenance/clean-cutover/first.mjs preflight
+  protected-cutover:
+    if: inputs.scope == 'first-clean-cutover' && needs['cutover-preflight'].outputs.ready == 'true'
+    needs: cutover-preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: leaves-sandbox-publisher
+    permissions:
+      contents: read
+      id-token: write
+      pages: write
+      actions: read
+    env:
+      LEAVES_CUTOVER_JOB: ${{ inputs.cutover_job }}
+      LEAVES_CUTOVER_BINDING: ${{ inputs.binding }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Prepare locked artifact client without lifecycle scripts
+        working-directory: .github/maintenance/clean-cutover/
+        run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+      - name: Verify exact protected case before any upload or deployment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CHECKED_FINGERPRINT: ${{ needs['cutover-preflight'].outputs.fingerprint }}
+        run: node .github/maintenance/clean-cutover/first.mjs protected
+      - name: Complete the approved sandbox mirror and revoke the App grants
+        env:
+          LEAVES_SANDBOX_BINDING: ${{ vars.LEAVES_SANDBOX_BINDING }}
+          CHECK_MODE: ${{ inputs.scope }}
+          LEAVES_SANDBOX_APP_PEM: ${{ secrets.LEAVES_SANDBOX_APP_PEM }}
+          CHECKED_FINGERPRINT: ${{ needs['cutover-preflight'].outputs.fingerprint }}
+        run: node .github/maintenance/clean-cutover/final-app.mjs
