@@ -7,7 +7,7 @@ import {uploadTar} from './upload.mjs'
 import {rmSync} from 'node:fs'
 import {join,dirname} from 'node:path'
 import {tmpdir} from 'node:os'
-const prior='db5ca53db4625e3e388eeb87ea5d962413176573', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
+const prior='b83f8cb7eb77df3eaf1f5d4072812fa8a2c808b2', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
 const workflow='.github/workflows/leaves-sandbox-window.yml', script='.github/maintenance/clean-cutover/window.mjs'
 const login='sandbox-maintenance/', windowPath=login+'window.mjs'
 const paths=['index.html',login+'index.html',login+'ui.mjs',login+'identity-client.mjs',windowPath]
@@ -54,7 +54,7 @@ export async function run(mode,e,ports={}){
   e.GITHUB_REF===ref&&e.GITHUB_REF_TYPE==='branch'&&e.GITHUB_WORKFLOW_REF===repo+'/'+workflow+'@'+ref&&
   e.GITHUB_WORKFLOW_SHA===head&&e.WINDOW_HEAD===head&&/^[a-f0-9]{40}$/.test(head)&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&
   e.GITHUB_ACTOR===owner&&e.GITHUB_TRIGGERING_ACTOR===owner&&e.GITHUB_ACTOR_ID==='250059375'&&valid(run)&&e.GITHUB_RUN_ATTEMPT==='1')
- const checkedFiles=new Map([[script,gitId('blob',readFileSync(new URL(import.meta.url)))],[".github/maintenance/clean-cutover/publish.mjs",'2ad626367d99f0f960e9b08ef8857aae23b123b7']])
+ const checkedFiles=new Map([[script,gitId('blob',readFileSync(new URL(import.meta.url)))]])
  const get=p=>getJson(api+p,e,send),path='actions/runs/'+run
  const [r,c]=await Promise.all([get(path),get('commits/'+head)])
  must(id(r.id)===run&&r.run_attempt===1&&r.head_sha===head&&r.path===workflow&&r.head_branch==='main'&&
@@ -66,6 +66,26 @@ export async function run(mode,e,ports={}){
  const fresh=()=>{const t=now();must(t>=start&&t<end)}
  // Single-use handoff. Nothing from the previous dispatch authorizes this one.
  const checkPrevious=async()=>{
+  const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
+  const w=latest.workflow_runs?.[0]
+  must(r.workflow_id===472244456&&latest.total_count===1&&latest.workflow_runs.length===1&&w?.id===52489832167&&
+    w.status==='completed'&&w.conclusion==='success'&&w.run_attempt===1&&w.head_sha===prior&&w.path===workflow&&
+    w.event==='workflow_dispatch'&&w.head_branch==='main'&&w.workflow_id===r.workflow_id&&w.repository?.id===1439891608&&
+    w.head_repository?.id===1439891608&&isOwner(w.actor)&&isOwner(w.triggering_actor)&&w.created_at==='2026-12-29T09:19:31Z'&&
+    w.display_title==='Window only | '+prior+' | attempt 1'&&Date.parse(w.created_at)+1200000<=start)
+  const reviews=await get('actions/runs/'+w.id+'/approvals')
+  must(Array.isArray(reviews)&&reviews.length===1&&reviews[0].state==='approved'&&isOwner(reviews[0].user)&&
+    reviews[0].environments?.length===1&&reviews[0].environments[0].id===31826241560&&reviews[0].environments[0].name===environment)
+  const outputW=await get('actions/runs/'+w.id+'/artifacts'),proof=outputW.artifacts?.[0]
+  must(outputW.total_count===1&&outputW.artifacts.length===1&&proof.id===18130304254&&proof.name==='leaves-window-52489832167-1'&&
+   proof.workflow_run?.id===w.id&&proof.workflow_run?.head_sha===prior&&proof.digest==='sha256:324013223dc484af2ca8b436ebd6358e216d22e1d6d3b7c6b11aa3d31755b5a8')
+  const oldHead='db5ca53db4625e3e388eeb87ea5d962413176573',link=await get('commits/'+prior)
+  const expected=new Map([[".github/maintenance/clean-cutover/window.mjs","abc2fcddfd173bae7f27f1563060263808e3f3d7"],[".github/maintenance/clean-cutover/publish.mjs","2ad626367d99f0f960e9b08ef8857aae23b123b7"]])
+  must(link.sha===prior&&link.parents?.length===1&&link.parents[0].sha===oldHead&&link.files?.length===expected.size&&
+   new Set(link.files.map(x=>x.filename)).size===expected.size&&link.files.every(x=>x.status==='modified'&&expected.has(x.filename)&&x.sha===expected.get(x.filename)))
+  await checkPrevious47(oldHead)
+ }
+ const checkPrevious47=async prior=>{
   // Previous maintenance was not a release. Check the exact pair and their receipts.
   const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
   const closed=latest.workflow_runs
