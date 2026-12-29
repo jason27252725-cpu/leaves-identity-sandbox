@@ -54,18 +54,54 @@ export async function run(mode,e,ports={}){
   e.GITHUB_REF===ref&&e.GITHUB_REF_TYPE==='branch'&&e.GITHUB_WORKFLOW_REF===repo+'/'+workflow+'@'+ref&&
   e.GITHUB_WORKFLOW_SHA===head&&e.WINDOW_HEAD===head&&/^[a-f0-9]{40}$/.test(head)&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&
   e.GITHUB_ACTOR===owner&&e.GITHUB_TRIGGERING_ACTOR===owner&&e.GITHUB_ACTOR_ID==='250059375'&&valid(run)&&e.GITHUB_RUN_ATTEMPT==='1')
- const checkedFiles=new Map([[script,gitId('blob',readFileSync(new URL(import.meta.url)))],...[[".github/maintenance/clean-cutover/first.mjs","9d088ebde948a8f51d0e8904f133a40d3e416852"],[".github/maintenance/clean-cutover/final-app.mjs","facc0b93360c0b57bf38b6203adfca3bc09f30b6"],[".github/maintenance/clean-cutover/mirror-five.mjs","e84ac9d5880a8666b69eebf99020f873cb2a8240"]]])
+ const checkedFiles=new Map([[script,gitId('blob',readFileSync(new URL(import.meta.url)))]])
  const get=p=>getJson(api+p,e,send),path='actions/runs/'+run
  const [r,c]=await Promise.all([get(path),get('commits/'+head)])
  must(id(r.id)===run&&r.run_attempt===1&&r.head_sha===head&&r.path===workflow&&r.head_branch==='main'&&
   r.repository?.id===1439891608&&r.head_repository?.id===1439891608&&r.event==='workflow_dispatch'&&r.status==='in_progress'&&
-  r.workflow_id===472244456&&Number(run)>52522122135&&isOwner(r.actor)&&isOwner(r.triggering_actor)&&c.sha===head&&c.parents.length===1&&c.parents[0].sha===prior&&
+  r.workflow_id===472244456&&Number(run)>52564001910&&isOwner(r.actor)&&isOwner(r.triggering_actor)&&c.sha===head&&c.parents.length===1&&c.parents[0].sha==='9366d8c65729cfb63cfcda7330272d92bfdcf1f3'&&
   c.files.length===checkedFiles.size&&new Set(c.files.map(x=>x.filename)).size===checkedFiles.size&&
   c.files.every(x=>x.status==='modified'&&checkedFiles.has(x.filename)&&x.sha===checkedFiles.get(x.filename)))
  const start=Date.parse(r.created_at),end=start+1200000
  const fresh=()=>{const t=now();must(t>=start&&t<end)}
  // Single-use handoff. Nothing from the previous dispatch authorizes this one.
+ async function readCancelled50(get,before) {
+ const repo='jason27252725-cpu/leaves-identity-sandbox', id=52564001910, base='actions/runs/'+id
+ const [run,jobs,approvals,artifacts]=await Promise.all(['','/attempts/1/jobs','/approvals','/artifacts'].map(s=>get(base+s)))
+ const head='9366d8c65729cfb63cfcda7330272d92bfdcf1f3', runId=id
+ const hold=reason=>{throw Error('STOP_50_'+reason)}
+ const jobStates = new Map([
+  ['origin','success'], ['cutover-preflight','success'], ['publishSandbox','skipped'],
+  ['inspect','skipped'], ['Sandbox native receipt sb-check-73-100004-s50-01','skipped'],
+  ['protected-cutover','cancelled']
+])
+
+
+   if (run?.id !== runId || run.workflow_id !== 464896450 || run.run_attempt !== 1 ||
+      run.path !== '.github/workflows/leaves-sandbox-app-check.yml' ||
+      run.repository?.full_name !== repo || run.head_repository?.full_name !== repo ||
+      run.head_branch !== 'main' || run.head_sha !== head || run.event !== 'workflow_dispatch' ||
+      run.display_title !== 'Sandbox | first-clean-cutover | 1752014cd8173be9a4c7fac2f900105d333bd462df2766573bd8096c91bbec0a') return hold('RUN_IDENTITY')
+  if (run.status !== 'completed' || run.conclusion !== 'cancelled') return hold('GITHUB_NOT_CANCELLED')
+  if (!Array.isArray(approvals) || approvals.length !== 0 ||
+      artifacts?.total_count !== 0 || !Array.isArray(artifacts.artifacts) || artifacts.artifacts.length !== 0) return hold('GITHUB_EVIDENCE')
+  if (jobs?.total_count !== jobStates.size || !Array.isArray(jobs.jobs) || jobs.jobs.length !== jobStates.size) return hold('JOBS_INCOMPLETE')
+  for (const [name, conclusion] of jobStates) {
+    const matches = jobs.jobs.filter(j => j.name === name)
+    const j = matches[0]
+    if (matches.length !== 1 || j.run_id !== runId || j.head_sha !== head || j.run_attempt !== 1 ||
+        j.status !== 'completed' || j.conclusion !== conclusion ||
+        (conclusion !== 'success' && (!Array.isArray(j.steps) || j.steps.length !== 0))) return hold('JOB_RESULT')
+  }
+
+ const ended=Date.parse(run.updated_at)
+ if (!(ended>=1798562715000 && ended<before && [run.actor,run.triggering_actor].every(a=>a?.login==='jason27252725-cpu'&&a.id===250059375)
+   && run.repository.id===1439891608 && run.head_repository.id===1439891608 && run.created_at==='2026-12-29T16:28:58Z')) hold('IDENTITY_OR_TIME')
+ return [id,1,head,ended,run.conclusion,jobs.jobs.map(j=>[j.name,j.conclusion]).sort(),approvals.length,artifacts.total_count]
+}
+
  const checkPrevious=async()=>{
+  await readCancelled50(get,start)
   const getRun=id=>'actions/runs/'+id,prep=52520301139,closed=52522122135
   const [a,b,t,u,rev,old,art,jobs,done]=await Promise.all([get(getRun(prep)),get(getRun(closed)),get('git/commits/'+prior),get('git/commits/'+guard),
    get(getRun(prep)+'/approvals'),get(getRun(closed)+'/approvals'),get(getRun(closed)+'/artifacts'),get(getRun(closed)+'/attempts/1/jobs'),get(getRun(prep)+'/attempts/1/jobs')])
