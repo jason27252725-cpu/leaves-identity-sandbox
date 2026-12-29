@@ -226,8 +226,28 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
   return {extra,rebuilt}
  }
  
+ function unpackClean(encoded,paths,scope){
+ ensure(typeof encoded==='string'&&encoded.length<=4100000&&encoded.length>0,'PAYLOAD')
+ const bytes=Buffer.from(encoded,'base64')
+ ensure(bytes.toString('base64')===encoded,'PAYLOAD')
+ const raw=gunzipSync(bytes,{maxOutputLength:8388608}),dict=JSON.parse(raw)
+ ensure(raw.equals(Buffer.from(JSON.stringify(dict)))&&dict&&Object.getPrototypeOf(dict)===Object.prototype,'PAYLOAD')
+ const result={},seen=new Set()
+ let total=0
+ for(const path of paths){
+  const h=scope.files[path]
+  ensure(hex(h)&&Object.hasOwn(dict,h)&&typeof dict[h]==='string','FILE_HASH')
+  const v=Buffer.from(dict[h])
+  total+=v.length
+  ensure(total<=8388608&&H(v)===h,'FILE_HASH')
+  result[path]=v.toString('base64')
+  seen.add(h)
+ }
+ ensure(seen.size===Object.keys(dict).length,'PAYLOAD')
+ return result
+}
  async function prepareFull(s,x,grant,files,m,pair,core){
-  const paths=["candidates/core/index.html","candidates/modules/modules-manifest.json","candidates/modules/workforce/0.1.0-alpha.43/.leaves-update.json","candidates/modules/workforce/0.1.0-alpha.43/company-form.mjs","candidates/modules/workforce/0.1.0-alpha.43/form-layouts.mjs","candidates/modules/workforce/0.1.0-alpha.43/settlement.mjs","site-manifest.json","src/modules/runtime/bundled-modules.mjs","src/modules/runtime/login-success.js","src/modules/runtime/promotion-package.json","src/modules/runtime/sandbox-html.mjs","src/modules/workforce/company-form.mjs","src/modules/workforce/form-layouts.mjs","src/modules/workforce/settlement.mjs"],payload=grant?.clean,scope=s.maintenance
+  const paths=["candidates/core/index.html","candidates/modules/modules-manifest.json","candidates/modules/workforce/0.1.0-alpha.43/.leaves-update.json","candidates/modules/workforce/0.1.0-alpha.43/company-form.mjs","candidates/modules/workforce/0.1.0-alpha.43/form-layouts.mjs","candidates/modules/workforce/0.1.0-alpha.43/settlement.mjs","site-manifest.json","src/modules/runtime/bundled-modules.mjs","src/modules/runtime/login-success.js","src/modules/runtime/promotion-package.json","src/modules/runtime/sandbox-html.mjs","src/modules/workforce/company-form.mjs","src/modules/workforce/form-layouts.mjs","src/modules/workforce/settlement.mjs"],scope=s.maintenance,payload=unpackClean(grant?.cleanZip,paths.filter(k=>k!==P.core),scope)
   const exact=(v,list)=>JSON.stringify(Object.keys(v??{}).sort())===JSON.stringify(list)
   ensure(stageOnly&&!finish&&grant?.environment==='sandbox'&&grant.attempt===1&&grant.run===run&&grant.job===b.job&&
    grant.key===key&&grant.parent===b.parent&&hex(grant.plan)&&grant.plan===scope?.plan&&

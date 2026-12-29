@@ -7,7 +7,7 @@ import {uploadTar} from './upload.mjs'
 import {rmSync} from 'node:fs'
 import {join,dirname} from 'node:path'
 import {tmpdir} from 'node:os'
-const prior='9f9bcb665c35b071a6b9c488da80df1e1a211b33', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
+const prior='db5ca53db4625e3e388eeb87ea5d962413176573', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
 const workflow='.github/workflows/leaves-sandbox-window.yml', script='.github/maintenance/clean-cutover/window.mjs'
 const login='sandbox-maintenance/', windowPath=login+'window.mjs'
 const paths=['index.html',login+'index.html',login+'ui.mjs',login+'identity-client.mjs',windowPath]
@@ -54,7 +54,7 @@ export async function run(mode,e,ports={}){
   e.GITHUB_REF===ref&&e.GITHUB_REF_TYPE==='branch'&&e.GITHUB_WORKFLOW_REF===repo+'/'+workflow+'@'+ref&&
   e.GITHUB_WORKFLOW_SHA===head&&e.WINDOW_HEAD===head&&/^[a-f0-9]{40}$/.test(head)&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&
   e.GITHUB_ACTOR===owner&&e.GITHUB_TRIGGERING_ACTOR===owner&&e.GITHUB_ACTOR_ID==='250059375'&&valid(run)&&e.GITHUB_RUN_ATTEMPT==='1')
- const checkedFiles=new Map([[script,gitId('blob',readFileSync(new URL(import.meta.url)))]])
+ const checkedFiles=new Map([[script,gitId('blob',readFileSync(new URL(import.meta.url)))],[".github/maintenance/clean-cutover/publish.mjs",'2ad626367d99f0f960e9b08ef8857aae23b123b7']])
  const get=p=>getJson(api+p,e,send),path='actions/runs/'+run
  const [r,c]=await Promise.all([get(path),get('commits/'+head)])
  must(id(r.id)===run&&r.run_attempt===1&&r.head_sha===head&&r.path===workflow&&r.head_branch==='main'&&
@@ -66,6 +66,33 @@ export async function run(mode,e,ports={}){
  const fresh=()=>{const t=now();must(t>=start&&t<end)}
  // Single-use handoff. Nothing from the previous dispatch authorizes this one.
  const checkPrevious=async()=>{
+  // Previous maintenance was not a release. Check the exact pair and their receipts.
+  const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
+  const closed=latest.workflow_runs
+  must(r.workflow_id===472244456&&latest.total_count===2&&closed.length===2&&closed.every(x=>
+   x.status==='completed'&&x.run_attempt===1&&x.head_sha===prior&&x.head_branch==='main'&&x.event==='workflow_dispatch'&&
+   x.repository?.id===1439891608&&x.head_repository?.id===1439891608&&isOwner(x.actor)&&isOwner(x.triggering_actor)))
+  const w=closed.find(x=>x.path===workflow),a=closed.find(x=>x.path==='.github/workflows/leaves-sandbox-app-check.yml')
+  must(w?.id===52485612337&&w.workflow_id===r.workflow_id&&w.conclusion==='success'&&w.created_at==='2026-12-29T08:53:01Z'&&
+   Date.parse(w.created_at)+1200000<=start&&a?.id===52486359213&&a.workflow_id===464896450&&a.conclusion==='failure'&&
+   a.created_at==='2026-12-29T08:57:56Z'&&a.display_title==='Sandbox | stage-sandbox-maintenance | 81-100015-100016-3e1cd2b1-7c67268cb33466ec90f9c5753f87ab2d66f537e63f4e166eb1916a878c6e9ec9')
+  for(const x of [a,w]){
+   const reviews=await get('actions/runs/'+x.id+'/approvals')
+   must(Array.isArray(reviews)&&reviews.length===1&&reviews[0].state==='approved'&&isOwner(reviews[0].user)&&
+    reviews[0].environments?.length===1&&reviews[0].environments[0].id===31826241560&&reviews[0].environments[0].name===environment)
+  }
+  const outputA=await get('actions/runs/'+a.id+'/artifacts')
+  must(outputA.total_count===0&&outputA.artifacts?.length===0)
+  const outputW=await get('actions/runs/'+w.id+'/artifacts'),proof=outputW.artifacts?.[0]
+  must(outputW.total_count===1&&outputW.artifacts.length===1&&proof.id===18129912256&&proof.name==='leaves-window-52485612337-1'&&
+   proof.workflow_run?.id===w.id&&proof.workflow_run?.head_sha===prior&&proof.digest==='sha256:2e81d8c3d48106a0f7228e2c85b286a7e8b7d2a0b43adedf23d3d031a5ea2fc6')
+  const oldHead='9f9bcb665c35b071a6b9c488da80df1e1a211b33',link=await get('commits/'+prior)
+  const expected=new Map([[".github/maintenance/clean-cutover/window.mjs","2c80ad5785fd150178954fe74274ed192e130d5b"]])
+  must(link.sha===prior&&link.parents?.length===1&&link.parents[0].sha===oldHead&&link.files?.length===expected.size&&
+   new Set(link.files.map(x=>x.filename)).size===expected.size&&link.files.every(x=>x.status==='modified'&&expected.has(x.filename)&&x.sha===expected.get(x.filename)))
+  await checkPrevious46(oldHead)
+ }
+ const checkPrevious46=async prior=>{
   // Previous maintenance was not a release. Check the exact pair and their receipts.
   const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
   const closed=latest.workflow_runs
