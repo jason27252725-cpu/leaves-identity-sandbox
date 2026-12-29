@@ -1,0 +1,5 @@
+name: LEAVES reviewed sandbox delivery
+description: Run the checked job inside GitHub's JavaScript Action runtime
+runs:
+  using: node24
+  main: entry.cjs

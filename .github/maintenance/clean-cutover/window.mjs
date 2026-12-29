@@ -3,9 +3,11 @@ import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {appendFileSync,mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
+import {uploadTar} from './upload.mjs'
+import {rmSync} from 'node:fs'
 import {join,dirname} from 'node:path'
 import {tmpdir} from 'node:os'
-const prior='32db2a4a60981c2e550d4b769a4824a89c3164b8', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
+const prior='44fd6f0f4af57674e926bed8d5171e90d0756ab1', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
 const workflow='.github/workflows/leaves-sandbox-window.yml', script='.github/maintenance/clean-cutover/window.mjs'
 const login='sandbox-maintenance/', windowPath=login+'window.mjs'
 const paths=['index.html',login+'index.html',login+'ui.mjs',login+'identity-client.mjs',windowPath]
@@ -36,21 +38,9 @@ export function archive(files,start){
  for(const k of paths)must(execFileSync('tar',['-xOf',tar,k],opts).equals(Buffer.from(files.get(k))))
  return tar
 }
-function upload(name,files,start){
+async function upload(name,files,start){
  const tar=archive(files,start)
- const env=Object.fromEntries(['PATH','RUNNER_TEMP','ACTIONS_RUNTIME_TOKEN','ACTIONS_RESULTS_URL','ACTIONS_RUNTIME_URL','GITHUB_RUN_ID','GITHUB_WORKSPACE','GITHUB_REPOSITORY','GITHUB_SERVER_URL','GITHUB_API_URL'].map(k=>[k,process.env[k]]))
- const out=execFileSync(process.execPath,[new URL(import.meta.url).pathname,'archive',name,tar],{env,stdio:['ignore','pipe','pipe'],timeout:90000})
- return JSON.parse(out)
-}
-async function sdk(){
- const [name,tar]=process.argv.slice(3)
- must(name==='leaves-window-'+process.env.GITHUB_RUN_ID+'-1'&&tar.endsWith('/artifact.tar'))
- const write=process.stdout.write.bind(process.stdout)
- process.stdout.write=process.stderr.write=()=>true
- const {DefaultArtifactClient}=await import('@actions/artifact')
- const a=await new DefaultArtifactClient().uploadArtifact(name,[tar],dirname(tar),{retentionDays:1,compressionLevel:0})
- must(valid(id(a.id))&&/^[a-f0-9]{64}$/.test(a.digest))
- write(JSON.stringify({id:id(a.id),archiveDigest:a.digest}))
+ try{return await uploadTar(name,tar)}finally{rmSync(dirname(tar),{recursive:true,force:true})}
 }
 export async function run(mode,e,ports={}){
  const {send=fetch,now=Date.now,deliver=upload,identity=()=>issue(null,e,send),pause=wait,log=console.log}=ports
@@ -65,7 +55,7 @@ export async function run(mode,e,ports={}){
  must(id(r.id)===run&&r.run_attempt===1&&r.head_sha===head&&r.path===workflow&&r.head_branch==='main'&&
   r.repository?.id===1439891608&&r.head_repository?.id===1439891608&&r.event==='workflow_dispatch'&&r.status==='in_progress'&&
   valid(id(r.workflow_id))&&isOwner(r.actor)&&isOwner(r.triggering_actor)&&c.sha===head&&c.parents.length===1&&c.parents[0].sha===prior&&
-  c.files.length===2&&[workflow,script].every(k=>c.files.some(f=>f.status==='added'&&f.filename===k)))
+  c.files.length===8&&[{"filename":".github/workflows/leaves-sandbox-window.yml","status":"modified"},{"filename":".github/workflows/leaves-sandbox-app-check.yml","status":"modified"},{"filename":".github/maintenance/clean-cutover/window.mjs","status":"modified"},{"filename":".github/maintenance/clean-cutover/delivery.mjs","status":"modified"},{"filename":".github/maintenance/clean-cutover/upload.mjs","status":"modified"},{"filename":".github/maintenance/clean-cutover/action.yml","status":"added"},{"filename":".github/maintenance/clean-cutover/entry.cjs","status":"added"},{"filename":".github/maintenance/clean-cutover/publish.mjs","status":"added"}].every(k=>c.files.some(f=>f.status===k.status&&f.filename===k.filename)))
  const start=Date.parse(r.created_at),end=start+1200000
  const fresh=()=>{const t=now();must(t>=start&&t<end)}
  const stable=async()=>{
@@ -118,8 +108,8 @@ export async function run(mode,e,ports={}){
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  try{
   const mode=process.argv[2]
-  if(mode==='archive')await sdk()
-  else{
+  if(mode!=='review')throw Error('ACTION_ONLY')
+  {
    const x=await run(mode,process.env)
    if(mode==='review')appendFileSync(process.env.GITHUB_OUTPUT,'digest='+x.digest+'\n')
    console.log('window manifest '+x.digest+' until '+new Date(x.end).toISOString())

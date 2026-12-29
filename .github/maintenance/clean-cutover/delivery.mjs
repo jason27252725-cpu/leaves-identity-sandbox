@@ -1,3 +1,4 @@
+import {uploadTar} from './upload.mjs';
 // Only called from the pinned workflow after the existing Git and owner checks.
 import {createPagesArtifact,copyReviewedFiles,reviewedReleaseDigest,sha,core,pair,manifest,pointer} from './pages-reviewed-artifact.mjs';
 import {createHash} from 'node:crypto';
@@ -76,10 +77,7 @@ export async function deliverArchive(handle,name){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'leaves-verified-'));
  try{
   const tar=createArchive(handle,dir);
-  // SDK runs in a child with no App key, OIDC, repository or Publisher token and no raw diagnostics.
-  const env=Object.fromEntries(['PATH','RUNNER_TEMP','RUNNER_DEBUG','ACTIONS_RUNTIME_TOKEN','ACTIONS_RESULTS_URL','ACTIONS_RUNTIME_URL','GITHUB_RUN_ID','GITHUB_WORKSPACE','GITHUB_REPOSITORY','GITHUB_SERVER_URL','GITHUB_API_URL'].map(k=>[k,process.env[k]]));
-  const result=execFileSync(process.execPath,['upload.mjs',name,tar],{cwd:new URL('.',import.meta.url),env,timeout:90000,stdio:['ignore','pipe','pipe']});
-  return JSON.parse(result);
+  return await uploadTar(name,tar);
  }finally{fs.rmSync(dir,{recursive:true,force:true})}
 }
 export async function getJson(url,env,send=fetch,body){
@@ -152,4 +150,18 @@ export function ordinary(env){
  atHead(env);
  const scan=matcher(),load=(head,v,t)=>({files:readRelease(head,v,t),home:blob(head,'index.html')});
  return stage=>publishDaily(stage,{env,scan,load});
+}
+
+// The same inventory and nested-content checks run before creating even a Git blob.
+// This is a pre-write check only, never a receipt or permission to upload.
+export function auditWrite({head,run,job,s,edits,current,stageOnly}){
+ must(s.parent===head&&current.environment==='sandbox'&&current.releaseId===s.ids[1]&&current.manifestHash===s.hashes[1])
+ const from=s.ids[1],to=s.ids[2],base=readRelease(head,from,s.oldTree),next=new Map(base)
+ must(sha(base.get(manifest))===s.hashes[1]&&edits.length===(stageOnly?14:3)&&new Set(edits.map(([p])=>p)).size===edits.length)
+ for(const [p,b] of edits){must(base.has(p)&&Buffer.isBuffer(b));next.set(p,b)}
+ const inventory=[...next].map(([p,b])=>[p,'100644','blob',gitId('blob',b)]).sort(([a],[b])=>a<b?-1:a>b?1:0)
+ must(sha(JSON.stringify(inventory))===s.targetTree&&sha(next.get(manifest))===s.hashes[2],'TREE')
+ const releases=stageOnly?new Map([[to,next]]):new Map([[from,base],[to,next]])
+ const pointer=stageOnly?{schema:1,environment:'sandbox',releaseId:to,manifestHash:s.hashes[2],entry:'site-releases/sandbox/'+to+'/'+core,previousReleaseId:from,history:current.history.slice(-49)}:current
+ buildSnapshot({job,run,kind:stageOnly?'cutover':'ordinary-stage',home:blob(head,'index.html'),sourceSha:head,current:pointer,releases,...stageOnly?{}:{target:to,targetManifest:s.hashes[2]}},matcher())
 }
