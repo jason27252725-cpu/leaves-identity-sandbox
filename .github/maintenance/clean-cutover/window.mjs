@@ -7,7 +7,7 @@ import {uploadTar} from './upload.mjs'
 import {rmSync} from 'node:fs'
 import {join,dirname} from 'node:path'
 import {tmpdir} from 'node:os'
-const prior='537820cad0c2df8959a6eae6a442ba86bed1864c', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
+const prior='4acccefb645dacb49e853b104b57b56f917fefda', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
 const workflow='.github/workflows/leaves-sandbox-window.yml', script='.github/maintenance/clean-cutover/window.mjs'
 const login='sandbox-maintenance/', windowPath=login+'window.mjs'
 const paths=['index.html',login+'index.html',login+'ui.mjs',login+'identity-client.mjs',windowPath]
@@ -64,9 +64,29 @@ export async function run(mode,e,ports={}){
  const fresh=()=>{const t=now();must(t>=start&&t<end)}
  // Single-use handoff. Nothing from the previous dispatch authorizes this one.
  const checkPrevious=async()=>{
-  const listed=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
+  // A failed window never authorizes a release. This successor must be a fresh, separately reviewed job.
+  const halted=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
+  const last=halted.workflow_runs?.[0]
+  must(halted.total_count===1&&halted.workflow_runs.length===1&&last?.id===52473390818&&last.workflow_id===r.workflow_id&&
+   last.head_sha===prior&&last.head_branch==='main'&&last.path===workflow&&last.event==='workflow_dispatch'&&last.run_attempt===1&&
+   last.repository?.id===1439891608&&last.head_repository?.id===1439891608&&isOwner(last.actor)&&isOwner(last.triggering_actor)&&
+   last.status==='completed'&&last.conclusion==='failure'&&last.created_at==='2026-12-29T07:30:48Z'&&
+   Date.parse(last.created_at)+1200000<=start)
+  const review=await get('actions/runs/'+last.id+'/approvals')
+  must(review.length===1&&review[0].state==='approved'&&isOwner(review[0].user)&&review[0].environments?.length===1&&
+   review[0].environments[0].id===31826241560&&review[0].environments[0].name===environment)
+  const output=await get('actions/runs/'+last.id+'/artifacts')
+  const receipt=output.artifacts?.[0]
+  must(output.total_count===1&&output.artifacts.length===1&&receipt.id===18124302282&&
+   receipt.name==='leaves-window-52473390818-1'&&receipt.workflow_run?.id===last.id&&receipt.workflow_run?.head_sha===prior&&
+   receipt.digest==='sha256:2dd24fcb481d7ed06700e81814858ccb50a97fc60ee061a5630ba0a1146403b8')
+  const previousHead='537820cad0c2df8959a6eae6a442ba86bed1864c'
+  const before=await get('commits/'+prior)
+  must(before.sha===prior&&before.parents?.length===1&&before.parents[0].sha===previousHead&&before.files?.length===1&&
+   before.files[0].status==='modified'&&before.files[0].filename===script)
+  const listed=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+previousHead+'&per_page=3')
   const old=listed.workflow_runs
-  must(listed.total_count===2&&old.length===2&&old.every(x=>x.head_sha===prior&&x.head_branch==='main'&&x.event==='workflow_dispatch'&&x.run_attempt===1&&
+  must(listed.total_count===2&&old.length===2&&old.every(x=>x.head_sha===previousHead&&x.head_branch==='main'&&x.event==='workflow_dispatch'&&x.run_attempt===1&&
    x.repository?.id===1439891608&&x.head_repository?.id===1439891608&&isOwner(x.actor)&&x.status==='completed'))
   const prev=old.find(x=>x.path===workflow),stage=old.find(x=>x.path==='.github/workflows/leaves-sandbox-app-check.yml')
   must(prev?.id===52469206119&&prev.conclusion==='success'&&prev.workflow_id===r.workflow_id&&Date.parse(prev.created_at)+1200000<=start&&
@@ -102,11 +122,32 @@ export async function run(mode,e,ports={}){
  const found=await deliver(name,files,start)
  must(valid(found.id)&&/^[a-f0-9]{64}$/.test(found.archiveDigest))
  log('window artifact '+found.id+' '+found.archiveDigest)
- await verifyArchive(name,found,e,get)
+ // One upload only. Poll only an explicit empty listing for that exact run and name.
+ const readBack=async key=>{
+  must(key===path+'/artifacts?name='+name)
+  const started=now()
+  for(const delay of [0,500,1000,2000,4000]){
+   fresh()
+   if(delay){must(now()+delay<Math.min(end,started+15000));await pause(delay)}
+   fresh()
+   const list=await get(key)
+   fresh()
+   must(now()-started<15000)
+   if(list?.total_count!==0||!Array.isArray(list.artifacts)||list.artifacts.length!==0)return list
+   log('window artifact list empty')
+  }
+  throw Error('READ_ORIGINAL')
+ }
+ log('window verify artifact')
+ await verifyArchive(name,found,e,readBack)
+ log('window artifact verified')
  const oidc=await identity()
  must(typeof oidc==='string'&&oidc.length>0)
+ log('window identity ready')
  await stable()
+ log('window branch rechecked')
  const observed=tag=>async (...args)=>{
+  if(tag==='create')log('window create intent')
   const response=await send(...args)
   const rid=response.headers?.get('x-github-request-id')
   const safeId=typeof rid==='string'&&/^[0-9a-f]{2,16}(?::[0-9a-f]{2,20}){2,6}$/i.test(rid)?rid:'unavailable'
