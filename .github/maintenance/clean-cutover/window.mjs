@@ -1,4 +1,4 @@
-import {api,origin,repo,environment,must,getJson,verifyArchive,issue} from './delivery.mjs'
+import {api,origin,repo,environment,must,getJson,verifyArchive,issue,gitId} from './delivery.mjs'
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {appendFileSync,mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs'
@@ -7,7 +7,7 @@ import {uploadTar} from './upload.mjs'
 import {rmSync} from 'node:fs'
 import {join,dirname} from 'node:path'
 import {tmpdir} from 'node:os'
-const prior='4acccefb645dacb49e853b104b57b56f917fefda', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
+const prior='5adbbf26bc0f8b4af69b0b87b755d220faec253c', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
 const workflow='.github/workflows/leaves-sandbox-window.yml', script='.github/maintenance/clean-cutover/window.mjs'
 const login='sandbox-maintenance/', windowPath=login+'window.mjs'
 const paths=['index.html',login+'index.html',login+'ui.mjs',login+'identity-client.mjs',windowPath]
@@ -54,16 +54,45 @@ export async function run(mode,e,ports={}){
   e.GITHUB_REF===ref&&e.GITHUB_REF_TYPE==='branch'&&e.GITHUB_WORKFLOW_REF===repo+'/'+workflow+'@'+ref&&
   e.GITHUB_WORKFLOW_SHA===head&&e.WINDOW_HEAD===head&&/^[a-f0-9]{40}$/.test(head)&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&
   e.GITHUB_ACTOR===owner&&e.GITHUB_TRIGGERING_ACTOR===owner&&e.GITHUB_ACTOR_ID==='250059375'&&valid(run)&&e.GITHUB_RUN_ATTEMPT==='1')
+ const checkedFiles=new Map([[".github/workflows/leaves-sandbox-app-check.yml",'f394fb9ce290208eae03a2a904dcd87e99ef654a'],[".github/maintenance/clean-cutover/publish.mjs",'86bc7250daca495cdfb534e039f9495ca3a8b88c'],[script,gitId('blob',readFileSync(new URL(import.meta.url)))]])
  const get=p=>getJson(api+p,e,send),path='actions/runs/'+run
  const [r,c]=await Promise.all([get(path),get('commits/'+head)])
  must(id(r.id)===run&&r.run_attempt===1&&r.head_sha===head&&r.path===workflow&&r.head_branch==='main'&&
   r.repository?.id===1439891608&&r.head_repository?.id===1439891608&&r.event==='workflow_dispatch'&&r.status==='in_progress'&&
   valid(id(r.workflow_id))&&isOwner(r.actor)&&isOwner(r.triggering_actor)&&c.sha===head&&c.parents.length===1&&c.parents[0].sha===prior&&
-  c.files.length===1&&c.files[0].status==='modified'&&c.files[0].filename===script)
+  c.files.length===checkedFiles.size&&new Set(c.files.map(x=>x.filename)).size===checkedFiles.size&&
+  c.files.every(x=>x.status==='modified'&&checkedFiles.has(x.filename)&&x.sha===checkedFiles.get(x.filename)))
  const start=Date.parse(r.created_at),end=start+1200000
  const fresh=()=>{const t=now();must(t>=start&&t<end)}
  // Single-use handoff. Nothing from the previous dispatch authorizes this one.
  const checkPrevious=async()=>{
+  // The former window and the failed preparation are history, never a grant.
+  const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
+  const closed=latest.workflow_runs
+  must(r.workflow_id===472244456&&latest.total_count===2&&closed.length===2&&closed.every(x=>
+   x.status==='completed'&&x.run_attempt===1&&x.head_sha===prior&&x.head_branch==='main'&&x.event==='workflow_dispatch'&&
+   x.repository?.id===1439891608&&x.head_repository?.id===1439891608&&isOwner(x.actor)&&isOwner(x.triggering_actor)))
+  const w=closed.find(x=>x.path===workflow),a=closed.find(x=>x.path==='.github/workflows/leaves-sandbox-app-check.yml')
+  must(w?.id===52476650764&&w.workflow_id===r.workflow_id&&w.conclusion==='success'&&w.created_at==='2026-12-29T07:53:46Z'&&
+   Date.parse(w.created_at)+1200000<=start&&a?.id===52477381332&&a.workflow_id===464896450&&a.conclusion==='failure'&&
+   a.created_at==='2026-12-29T07:59:03Z'&&a.display_title==='Sandbox | stage-sandbox-maintenance | 81-100015-100016-3e1cd2b1-5f4d8e1cfb1cf488b111d34eed666269da272868886cf4cbf81b75c9492045fb')
+  // Same API, via the existing authenticated read client. Never approve from an old review.
+  for(const x of [a,w]){
+   const reviews=await get('actions/runs/'+x.id+'/approvals')
+   must(Array.isArray(reviews)&&reviews.length===1&&reviews[0].state==='approved'&&isOwner(reviews[0].user)&&
+    reviews[0].environments?.length===1&&reviews[0].environments[0].id===31826241560&&reviews[0].environments[0].name===environment)
+  }
+  const outputA=await get('actions/runs/'+a.id+'/artifacts')
+  must(outputA.total_count===0&&outputA.artifacts?.length===0)
+  const outputW=await get('actions/runs/'+w.id+'/artifacts'),proof=outputW.artifacts?.[0]
+  must(outputW.total_count===1&&outputW.artifacts.length===1&&proof.id===18126415686&&proof.name==='leaves-window-52476650764-1'&&
+   proof.workflow_run?.id===w.id&&proof.workflow_run?.head_sha===prior&&proof.digest==='sha256:3908a9b353dfbb79fa0977d51d9988862697effe45968fbf8d507c5eb592c568')
+  const oldHead='4acccefb645dacb49e853b104b57b56f917fefda',link=await get('commits/'+prior)
+  must(link.sha===prior&&link.parents?.length===1&&link.parents[0].sha===oldHead&&link.files?.length===1&&
+   link.files[0].status==='modified'&&link.files[0].filename===script&&link.files[0].sha==='fd81a98ed5c90b1e850af14c4948388ce917348a')
+  await checkHistory(oldHead)
+ }
+ const checkHistory=async prior=>{
   // A failed window never authorizes a release. This successor must be a fresh, separately reviewed job.
   const halted=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
   const last=halted.workflow_runs?.[0]

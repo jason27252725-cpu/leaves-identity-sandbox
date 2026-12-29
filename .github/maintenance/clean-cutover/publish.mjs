@@ -429,7 +429,8 @@ async function serveApproved(e,temporary,send=fetch,sleep=ms=>new Promise(r=>set
   ensure(response.status===(method==='POST'?201:200)&&!response.headers.has('link'))
   return response.json()
  }
- const reviews=await call(api+'actions/runs/'+run+'/approvals',null)
+ ensure(typeof e.GITHUB_TOKEN==='string'&&e.GITHUB_TOKEN.trim().length>0&&e.GITHUB_RUN_ATTEMPT==='1')
+ const reviews=await call(api+'actions/runs/'+run+'/approvals',e.GITHUB_TOKEN)
  const a=reviews[0]
  ensure(Array.isArray(reviews)&&reviews.length===1&&a.state==='approved'&&a.user?.id===250059375&&a.user.login===e.GITHUB_ACTOR&&
   a.environments?.length===1&&a.environments[0].id===31826241560&&a.environments[0].name==='leaves-sandbox-publisher')

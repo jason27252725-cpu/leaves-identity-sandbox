@@ -448,6 +448,8 @@ jobs:
           console.log('SANDBOX_BASE_OK | NO_WRITE')
           NODE
       - name: Verify protected GitHub identity and owner receipt without site writes
+        env:
+          SANDBOX_READ: ${{ github.token }}
         shell: bash
         run: |
           node --input-type=module <<'NODE'
@@ -463,7 +465,9 @@ jobs:
           }
           try{
             const run=e.GITHUB_RUN_ID
-            const a=await read('https://api.github.com/repos/'+repo+'/actions/runs/'+run+'/approvals')
+            if (!e.SANDBOX_READ?.trim()) { stage='MISSING_READER'; throw Error('stop') }
+            if (!/^[1-9][0-9]{0,19}$/.test(run)||e.GITHUB_RUN_ATTEMPT!=='1') { stage='APPROVAL_RUN'; throw Error('stop') }
+            const a=await read('https://api.github.com/repos/'+repo+'/actions/runs/'+run+'/approvals',e.SANDBOX_READ)
             stage='APPROVAL_MATCH'
             ok(a.length===1&&a[0].state==='approved'&&a[0].user.id===250059375&&a[0].user.login===e.GITHUB_ACTOR&&a[0].environments.length===1&&a[0].environments[0].id===31826241560&&a[0].environments[0].name===env)
             stage='OIDC_ENDPOINT'
