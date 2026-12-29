@@ -7,7 +7,7 @@ import {uploadTar} from './upload.mjs'
 import {rmSync} from 'node:fs'
 import {join,dirname} from 'node:path'
 import {tmpdir} from 'node:os'
-const prior='44fd6f0f4af57674e926bed8d5171e90d0756ab1', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
+const prior='f92c6e0c60b2d4ce0ff8884272e9f75e5ddaba5a', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
 const workflow='.github/workflows/leaves-sandbox-window.yml', script='.github/maintenance/clean-cutover/window.mjs'
 const login='sandbox-maintenance/', windowPath=login+'window.mjs'
 const paths=['index.html',login+'index.html',login+'ui.mjs',login+'identity-client.mjs',windowPath]
@@ -33,9 +33,11 @@ export function archive(files,start){
  mkdirSync(join(dir,login))
  for(const k of paths)writeFileSync(join(dir,k),files.get(k),{flag:'wx',mode:0o644})
  const opts={cwd:dir,stdio:'pipe',env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot}}
- execFileSync('tar',['-cf',tar,...paths],opts)
- must(execFileSync('tar',['-tf',tar],opts).toString().trim().split(/\r?\n/).join(',')===paths.join(','))
- for(const k of paths)must(execFileSync('tar',['-xOf',tar,k],opts).equals(Buffer.from(files.get(k))))
+ // Pages requires a literal ./ on every tar entry. Check before upload.
+ const members=paths.map(k=>'./'+k)
+ execFileSync('tar',['-cf',tar,...members],opts)
+ must(execFileSync('tar',['-tf',tar],opts).toString().trim().split(/\r?\n/).join(',')===members.join(','))
+ for(const k of paths)must(execFileSync('tar',['-xOf',tar,'./'+k],opts).equals(Buffer.from(files.get(k))))
  return tar
 }
 async function upload(name,files,start){
@@ -55,7 +57,7 @@ export async function run(mode,e,ports={}){
  must(id(r.id)===run&&r.run_attempt===1&&r.head_sha===head&&r.path===workflow&&r.head_branch==='main'&&
   r.repository?.id===1439891608&&r.head_repository?.id===1439891608&&r.event==='workflow_dispatch'&&r.status==='in_progress'&&
   valid(id(r.workflow_id))&&isOwner(r.actor)&&isOwner(r.triggering_actor)&&c.sha===head&&c.parents.length===1&&c.parents[0].sha===prior&&
-  c.files.length===8&&[{"filename":".github/workflows/leaves-sandbox-window.yml","status":"modified"},{"filename":".github/workflows/leaves-sandbox-app-check.yml","status":"modified"},{"filename":".github/maintenance/clean-cutover/window.mjs","status":"modified"},{"filename":".github/maintenance/clean-cutover/delivery.mjs","status":"modified"},{"filename":".github/maintenance/clean-cutover/upload.mjs","status":"modified"},{"filename":".github/maintenance/clean-cutover/action.yml","status":"added"},{"filename":".github/maintenance/clean-cutover/entry.cjs","status":"added"},{"filename":".github/maintenance/clean-cutover/publish.mjs","status":"added"}].every(k=>c.files.some(f=>f.status===k.status&&f.filename===k.filename)))
+  c.files.length===1&&c.files[0].filename===script&&c.files[0].status==='modified')
  const start=Date.parse(r.created_at),end=start+1200000
  const fresh=()=>{const t=now();must(t>=start&&t<end)}
  const stable=async()=>{
@@ -85,22 +87,33 @@ export async function run(mode,e,ports={}){
  const oidc=await identity()
  must(typeof oidc==='string'&&oidc.length>0)
  await stable()
- const result=await getJson(api+'pages/deployments',e,send,{artifact_id:Number(found.id),environment,pages_build_version:head,oidc_token:oidc})
+ const observed=tag=>async (...args)=>{
+  const response=await send(...args)
+  log('window '+tag+' HTTP '+response.status)
+  return response
+ }
+ const result=await getJson(api+'pages/deployments',e,observed('create'),{artifact_id:Number(found.id),environment,pages_build_version:head,oidc_token:oidc})
  const dep=id(result.id)
  must(valid(dep)||/^[a-f0-9]{40}$/.test(dep))
  log('window deployment '+dep)
  for(let i=0;i<24;i++){
   fresh()
-  const status=await get('pages/deployments/'+dep)
+  const status=await getJson(api+'pages/deployments/'+dep,e,observed('poll'))
+  const known=['queued','pending','in_progress','updating_pages','succeed','failed','cancelled','canceled','deployment_failed','deployment_content_failed','deployment_cancelled','deployment_lost','deployment_error','deployment_failed_to_start']
+  log('window Pages '+(known.includes(status?.status)?status.status:'unknown'))
   if(status.status==='succeed'){
+   let seq=0
    for(const [k,h] of rows){
+    log('window public file '+(++seq))
     const response=await send(origin+k+'?window='+run,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(9000)})
+    log('window public HTTP '+response.status)
     must(response.status===200&&sha(Buffer.from(await response.arrayBuffer()))===h)
    }
+   log('window five hashes matched, checking original run')
    await stable()
    return {digest,end,artifact:found.id,deployment:dep}
   }
-  must(!['failed','cancelled','canceled','deployment_failed'].includes(status.status))
+  must(!['failed','cancelled','canceled','deployment_failed','deployment_content_failed','deployment_cancelled','deployment_lost','deployment_error','deployment_failed_to_start'].includes(status.status))
   await pause(5000)
  }
  throw Error('READ_ORIGINAL')
