@@ -9,7 +9,7 @@ export async function mirrorFive({scope:s,request,git,readRef,now=Date.now}){
   if(!done.length&&state==='WAIT_OWNER')return 'WAIT_OWNER';
   need(state==='CLAIMED'&&c.slot===slot&&c.repo===s.repository&&c.branch==='main'&&c.runner===s.run&&
     c.attempt===1&&c.job===s.job&&c.head===s.sourceSha&&c.operation==='finish-original'&&
-    await readRef('main')===s.sourceSha&&await readRef(guard)===c.guard&&now()<c.until);
+    await readRef('main')===s.workflowSha&&await readRef(guard)===c.guard&&now()<c.until);
   let answer;
   if(done.length===0){
    const ptr=JSON.parse(c.pointer);
@@ -18,7 +18,7 @@ export async function mirrorFive({scope:s,request,git,readRef,now=Date.now}){
   }else if(done.length<3){
    const claim=done.length===2;
    need(claim?c.release===done[1]:c.tree===done[0]);
-   answer=await git('commits','POST',{tree:c.tree,parents:claim?[c.guard,c.release]:[s.sourceSha],message:c.message});
+   answer=await git('commits','POST',{tree:c.tree,parents:claim?[c.guard,c.release]:[s.workflowSha],message:c.message});
   }else{
    const branch=done.length===3?guard:'main';
    need(c.next===(done.length===3?done[2]:done[1]));

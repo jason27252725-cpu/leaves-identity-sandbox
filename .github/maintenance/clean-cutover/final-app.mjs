@@ -96,7 +96,7 @@ async function confirmInstall(jwt){
  };
  const step=(step,fields={})=>post({action:'cutover-journal-step',step,...fields});
  const {scope:s,until,fingerprint}=await post({action:'cutover-case-read'});
- requireMatch(fingerprint===fp&&cutoverFingerprint(s)===fp&&s.repository===repo&&s.sourceSha===sha&&s.workflowSha===sha&&
+ requireMatch(fingerprint===fp&&cutoverFingerprint(s)===fp&&s.repository===repo&&s.sourceSha==='a0d21116b16aafd235d30b61fdfbe98dfb1ad2c2'&&sha!==s.sourceSha&&s.workflowSha===sha&&
    s.job===job&&s.run===e.GITHUB_RUN_ID&&s.attempt===1&&dispatchDigest(s)===e.LEAVES_CUTOVER_BINDING&&
    Number.isSafeInteger(until)&&until>Date.now(),'STOP_SCOPE');
  const waitFor=async (from,to)=>{

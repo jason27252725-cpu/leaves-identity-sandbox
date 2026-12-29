@@ -6,8 +6,9 @@ import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 const audience='https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-website-publisher/sandbox-core';
 const file='.github/workflows/leaves-sandbox-app-check.yml';
-export function assembleReviewed({head,meta,prior,data,run,home,workflowBlob,scan}){
+export function assembleReviewed({head,meta,prior,data,run,home,workflowBlob,scan,workflowHead}){
  const {job,base,target,spec}=meta;
+ must(head==='a0d21116b16aafd235d30b61fdfbe98dfb1ad2c2'&&meta.prepare==='52520301139'&&workflowHead!==head&&/^[a-f0-9]{40}$/.test(workflowHead)&&Number(run)>52522122135&&meta.job==='sb-only-81-100015-100017-2c45a67c-250468511207');
  const current={...meta.current,previousCommit:head,operationId:sha(job+'/'+head)};
  must(job===['sb-only',base.revision,base.releaseId.split('.').at(-1),target.releaseId.split('.').at(-1),target.manifestHash.slice(0,8),meta.parent.slice(0,12)].join('-')&&current.previousReleaseId===base.releaseId&&
   current.releaseId===target.releaseId&&target.revision===base.revision+1&&current.manifestHash===target.manifestHash&&
@@ -19,16 +20,16 @@ export function assembleReviewed({head,meta,prior,data,run,home,workflowBlob,sca
 
  const {handle,input,policy}=buildSnapshot({kind:'cutover',current,home,job,run,sourceSha:head,releases:new Map([[target.releaseId,data]])},scan);
  const scope={repository:repo,ref:'refs/heads/main',environment,job,run,attempt:1,sourceSha:head,
-   head:meta.parent,workflowSha:head,workflowBlob,base,target,spec,output:handle.digest};
+   head:meta.parent,workflowSha:workflowHead,workflowBlob,base,target,spec,output:handle.digest};
  const fingerprint=cutoverFingerprint(scope);
  return {scope,handle,fingerprint,dispatch:dispatchDigest(scope),input,policy};
 }
 export function readReviewedCutover(env){
  atHead(env);
- const head=env.GITHUB_SHA,meta=JSON.parse(blob(head,'.github/maintenance/clean-cutover/first-case.json'));
+ const head='a0d21116b16aafd235d30b61fdfbe98dfb1ad2c2',meta=JSON.parse(blob(env.GITHUB_SHA,'.github/maintenance/clean-cutover/first-case.json'));
  must(/^[1-9][0-9]{1,19}$/.test(meta.prepare)&&meta.prepare!==env.GITHUB_RUN_ID,"ORIGINAL_RUN");
- const reviewed=assembleReviewed({head,meta,prior:JSON.parse(blob(head,'site-publishing/current.json')),data:readRelease(head,meta.target.releaseId),
-   run:env.GITHUB_RUN_ID,home:blob(head,'index.html'),workflowBlob:gitId('blob',blob(head,file)),scan:matcher()});
+ const reviewed=assembleReviewed({head,workflowHead:env.GITHUB_SHA,meta,prior:JSON.parse(blob(env.GITHUB_SHA,'site-publishing/current.json')),data:readRelease(env.GITHUB_SHA,meta.target.releaseId),
+   run:env.GITHUB_RUN_ID,home:blob(env.GITHUB_SHA,'index.html'),workflowBlob:gitId('blob',blob(env.GITHUB_SHA,file)),scan:matcher()});
  must(env.LEAVES_CUTOVER_JOB===meta.job&&reviewed.dispatch===env.LEAVES_CUTOVER_BINDING,'PROPOSAL_CHANGED');
  return reviewed;
 }
@@ -36,7 +37,7 @@ export async function openFirstCutoverPorts({scope,handle,fingerprint},env,io={}
  const {send=fetch,getIdentity=aud=>issue(aud,env,send),upload=deliverArchive,delay}=io;
  const {job,run}=scope;
  must(env.GITHUB_JOB==='protected-cutover'&&env.GITHUB_RUN_ATTEMPT==='1'&&env.GITHUB_RUN_ID===run&&env.GITHUB_SHA===scope.workflowSha&&
-  scope.workflowSha===scope.sourceSha&&dispatchDigest(scope)===env.LEAVES_CUTOVER_BINDING&&env.LEAVES_CUTOVER_JOB===job&&cutoverFingerprint(scope)===fingerprint&&scope.output===handle.digest);
+  scope.sourceSha==='a0d21116b16aafd235d30b61fdfbe98dfb1ad2c2'&&scope.workflowSha!==scope.sourceSha&&dispatchDigest(scope)===env.LEAVES_CUTOVER_BINDING&&env.LEAVES_CUTOVER_JOB===job&&cutoverFingerprint(scope)===fingerprint&&scope.output===handle.digest);
  const request=async(action,more={})=>{
   const identity=await getIdentity(audience);must(typeof identity==='string'&&identity.length>0);
   const resp=await send(audience,{method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),
@@ -48,7 +49,7 @@ export async function openFirstCutoverPorts({scope,handle,fingerprint},env,io={}
   must(grant.fingerprint===fingerprint&&cutoverFingerprint(grant.scope)===fingerprint&&Number.isSafeInteger(grant.until)&&Date.now()<grant.until,'APPROVAL');
  };
  const get=part=>getJson(api+part,env,send);
- const stable=async()=>{await granted();must((await get('git/ref/heads/main')).object?.sha===scope.sourceSha,'SHIFT')};
+ const stable=async()=>{await granted();must((await get('git/ref/heads/main')).object?.sha===scope.workflowSha,'SHIFT')};
  const journal=async(step,fields={})=>(await request('cutover-journal-step',{step,...fields})).result;
  await stable();
  const name='leaves-cutover-'+run+'-1';

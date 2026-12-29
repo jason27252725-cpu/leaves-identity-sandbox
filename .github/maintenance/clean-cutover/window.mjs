@@ -7,7 +7,7 @@ import {uploadTar} from './upload.mjs'
 import {rmSync} from 'node:fs'
 import {join,dirname} from 'node:path'
 import {tmpdir} from 'node:os'
-const prior='ec14c21847cbed7da808e5bb43b6c9eeec8d46f4', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
+const prior='a0d21116b16aafd235d30b61fdfbe98dfb1ad2c2', guard='e2a19521feac3870cabeed258fdf0eb5d9394d76'
 const workflow='.github/workflows/leaves-sandbox-window.yml', script='.github/maintenance/clean-cutover/window.mjs'
 const login='sandbox-maintenance/', windowPath=login+'window.mjs'
 const paths=['index.html',login+'index.html',login+'ui.mjs',login+'identity-client.mjs',windowPath]
@@ -54,198 +54,37 @@ export async function run(mode,e,ports={}){
   e.GITHUB_REF===ref&&e.GITHUB_REF_TYPE==='branch'&&e.GITHUB_WORKFLOW_REF===repo+'/'+workflow+'@'+ref&&
   e.GITHUB_WORKFLOW_SHA===head&&e.WINDOW_HEAD===head&&/^[a-f0-9]{40}$/.test(head)&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&
   e.GITHUB_ACTOR===owner&&e.GITHUB_TRIGGERING_ACTOR===owner&&e.GITHUB_ACTOR_ID==='250059375'&&valid(run)&&e.GITHUB_RUN_ATTEMPT==='1')
- const checkedFiles=new Map([[script,gitId('blob',readFileSync(new URL(import.meta.url)))],[".github/maintenance/clean-cutover/pages-reviewed-artifact.mjs","eccaa44a59ad6de05d9de3df3e4a36e33cafee76"]])
+ const checkedFiles=new Map([[script,gitId('blob',readFileSync(new URL(import.meta.url)))],...[[".github/maintenance/clean-cutover/first.mjs","9d088ebde948a8f51d0e8904f133a40d3e416852"],[".github/maintenance/clean-cutover/final-app.mjs","facc0b93360c0b57bf38b6203adfca3bc09f30b6"],[".github/maintenance/clean-cutover/mirror-five.mjs","e84ac9d5880a8666b69eebf99020f873cb2a8240"]]])
  const get=p=>getJson(api+p,e,send),path='actions/runs/'+run
  const [r,c]=await Promise.all([get(path),get('commits/'+head)])
  must(id(r.id)===run&&r.run_attempt===1&&r.head_sha===head&&r.path===workflow&&r.head_branch==='main'&&
   r.repository?.id===1439891608&&r.head_repository?.id===1439891608&&r.event==='workflow_dispatch'&&r.status==='in_progress'&&
-  valid(id(r.workflow_id))&&isOwner(r.actor)&&isOwner(r.triggering_actor)&&c.sha===head&&c.parents.length===1&&c.parents[0].sha===prior&&
+  r.workflow_id===472244456&&Number(run)>52522122135&&isOwner(r.actor)&&isOwner(r.triggering_actor)&&c.sha===head&&c.parents.length===1&&c.parents[0].sha===prior&&
   c.files.length===checkedFiles.size&&new Set(c.files.map(x=>x.filename)).size===checkedFiles.size&&
   c.files.every(x=>x.status==='modified'&&checkedFiles.has(x.filename)&&x.sha===checkedFiles.get(x.filename)))
  const start=Date.parse(r.created_at),end=start+1200000
  const fresh=()=>{const t=now();must(t>=start&&t<end)}
  // Single-use handoff. Nothing from the previous dispatch authorizes this one.
  const checkPrevious=async()=>{
-  // Previous maintenance was not a release. Check the exact pair and their receipts.
-  const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
-  const closed=latest.workflow_runs
-  must(r.workflow_id===472244456&&latest.total_count===2&&closed.length===2&&closed.every(x=>
-   x.status==='completed'&&x.run_attempt===1&&x.head_sha===prior&&x.head_branch==='main'&&x.event==='workflow_dispatch'&&
-   x.repository?.id===1439891608&&x.head_repository?.id===1439891608&&isOwner(x.actor)&&isOwner(x.triggering_actor)))
-  const w=closed.find(x=>x.path===workflow),a=closed.find(x=>x.path==='.github/workflows/leaves-sandbox-app-check.yml')
-  must(w?.id===52507585910&&w.workflow_id===r.workflow_id&&w.conclusion==='success'&&w.display_title==='Window only | '+prior+' | attempt 1'&&w.created_at==='2026-12-29T11:08:16Z'&&
-   Date.parse(w.created_at)+1200000<=start&&a?.id===52508429768&&a.workflow_id===464896450&&a.conclusion==='failure'&&
-   a.created_at==='2026-12-29T11:13:21Z'&&a.display_title==='Sandbox | stage-sandbox-maintenance | 81-100015-100017-2c45a67c-db8be77274591f59425b8a57845262592e35cd5c361a4094f1f1e5e9333b1529')
-  for(const x of [a,w]){
-   const reviews=await get('actions/runs/'+x.id+'/approvals')
-   must(Array.isArray(reviews)&&reviews.length===1&&reviews[0].state==='approved'&&isOwner(reviews[0].user)&&
-    reviews[0].environments?.length===1&&reviews[0].environments[0].id===31826241560&&reviews[0].environments[0].name===environment)
+  const getRun=id=>'actions/runs/'+id,prep=52520301139,closed=52522122135
+  const [a,b,t,u,rev,old,art,jobs,done]=await Promise.all([get(getRun(prep)),get(getRun(closed)),get('git/commits/'+prior),get('git/commits/'+guard),
+   get(getRun(prep)+'/approvals'),get(getRun(closed)+'/approvals'),get(getRun(closed)+'/artifacts'),get(getRun(closed)+'/attempts/1/jobs'),get(getRun(prep)+'/attempts/1/jobs')])
+  for(const [x,i,sha] of [[a,prep,'250468511207320e9f47a077e947f10d3480f9bd'],[b,closed,prior]]){
+   must(x.id===i&&x.run_attempt===1&&x.head_branch==='main'&&x.head_sha===sha&&x.status==='completed'&&
+    x.event==='workflow_dispatch'&&x.workflow_id===464896450&&x.path==='.github/workflows/leaves-sandbox-app-check.yml'&&
+    x.repository?.id===1439891608&&x.repository.full_name===repo&&x.head_repository?.id===1439891608&&isOwner(x.actor)&&isOwner(x.triggering_actor))
   }
-  const outputA=await get('actions/runs/'+a.id+'/artifacts')
-  must(outputA.total_count===0&&outputA.artifacts?.length===0)
-  const outputW=await get('actions/runs/'+w.id+'/artifacts'),proof=outputW.artifacts?.[0]
-  must(outputW.total_count===1&&outputW.artifacts.length===1&&proof.id===18137679351&&proof.name==='leaves-window-52507585910-1'&&
-   proof.workflow_run?.id===w.id&&proof.workflow_run?.head_sha===prior&&proof.digest==='sha256:bb95aae0c9873910e87639547ef13b4581fbc07a18a2d381ecee08729900028d')
-  const oldHead='817d40703f94ffab7e8283b428a45f436c8f88e1',link=await get('commits/'+prior)
-  const expected=new Map([[".github/maintenance/clean-cutover/window.mjs","617fa9bcf8786adb09f0be037e94b7fbe31a1e2c"]])
-  must(link.sha===prior&&link.parents?.length===1&&link.parents[0].sha===oldHead&&link.files?.length===expected.size&&
-   new Set(link.files.map(x=>x.filename)).size===expected.size&&link.files.every(x=>x.status==='modified'&&expected.has(x.filename)&&x.sha===expected.get(x.filename)))
-  await checkWindow12(oldHead)
- }
- const checkWindow12=async prior=>{
-  const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
-  const w=latest.workflow_runs?.[0]
-  must(r.workflow_id===472244456&&latest.total_count===1&&latest.workflow_runs.length===1&&w?.id===52497084239&&
-    w.status==='completed'&&w.conclusion==='success'&&w.run_attempt===1&&w.head_sha===prior&&w.path===workflow&&
-    w.event==='workflow_dispatch'&&w.head_branch==='main'&&w.workflow_id===r.workflow_id&&w.repository?.id===1439891608&&
-    w.head_repository?.id===1439891608&&isOwner(w.actor)&&isOwner(w.triggering_actor)&&w.created_at==='2026-12-29T10:04:02Z'&&
-    w.display_title==='Window only | '+prior+' | attempt 1'&&Date.parse(w.created_at)+1200000<=start)
-  const reviews=await get('actions/runs/'+w.id+'/approvals')
-  must(Array.isArray(reviews)&&reviews.length===1&&reviews[0].state==='approved'&&isOwner(reviews[0].user)&&
-    reviews[0].environments?.length===1&&reviews[0].environments[0].id===31826241560&&reviews[0].environments[0].name===environment)
-  const outputW=await get('actions/runs/'+w.id+'/artifacts'),proof=outputW.artifacts?.[0]
-  must(outputW.total_count===1&&outputW.artifacts.length===1&&proof.id===18134900714&&proof.name==='leaves-window-52497084239-1'&&
-   proof.workflow_run?.id===w.id&&proof.workflow_run?.head_sha===prior&&proof.digest==='sha256:43819576e148faae33beb825fef1102eddfb6de137689d7092d46d345deaf3e6')
-  const oldHead='b83f8cb7eb77df3eaf1f5d4072812fa8a2c808b2',link=await get('commits/'+prior)
-  const expected=new Map([[".github/maintenance/clean-cutover/window.mjs","dc09ab8919c910fcee260e428ec5036c689c6d76"]])
-  must(link.sha===prior&&link.parents?.length===1&&link.parents[0].sha===oldHead&&link.files?.length===expected.size&&
-   new Set(link.files.map(x=>x.filename)).size===expected.size&&link.files.every(x=>x.status==='modified'&&expected.has(x.filename)&&x.sha===expected.get(x.filename)))
-  await checkWindow11(oldHead)
- }
- const checkWindow11=async prior=>{
-  const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
-  const w=latest.workflow_runs?.[0]
-  must(r.workflow_id===472244456&&latest.total_count===1&&latest.workflow_runs.length===1&&w?.id===52489832167&&
-    w.status==='completed'&&w.conclusion==='success'&&w.run_attempt===1&&w.head_sha===prior&&w.path===workflow&&
-    w.event==='workflow_dispatch'&&w.head_branch==='main'&&w.workflow_id===r.workflow_id&&w.repository?.id===1439891608&&
-    w.head_repository?.id===1439891608&&isOwner(w.actor)&&isOwner(w.triggering_actor)&&w.created_at==='2026-12-29T09:19:31Z'&&
-    w.display_title==='Window only | '+prior+' | attempt 1'&&Date.parse(w.created_at)+1200000<=start)
-  const reviews=await get('actions/runs/'+w.id+'/approvals')
-  must(Array.isArray(reviews)&&reviews.length===1&&reviews[0].state==='approved'&&isOwner(reviews[0].user)&&
-    reviews[0].environments?.length===1&&reviews[0].environments[0].id===31826241560&&reviews[0].environments[0].name===environment)
-  const outputW=await get('actions/runs/'+w.id+'/artifacts'),proof=outputW.artifacts?.[0]
-  must(outputW.total_count===1&&outputW.artifacts.length===1&&proof.id===18130304254&&proof.name==='leaves-window-52489832167-1'&&
-   proof.workflow_run?.id===w.id&&proof.workflow_run?.head_sha===prior&&proof.digest==='sha256:324013223dc484af2ca8b436ebd6358e216d22e1d6d3b7c6b11aa3d31755b5a8')
-  const oldHead='db5ca53db4625e3e388eeb87ea5d962413176573',link=await get('commits/'+prior)
-  const expected=new Map([[".github/maintenance/clean-cutover/window.mjs","abc2fcddfd173bae7f27f1563060263808e3f3d7"],[".github/maintenance/clean-cutover/publish.mjs","2ad626367d99f0f960e9b08ef8857aae23b123b7"]])
-  must(link.sha===prior&&link.parents?.length===1&&link.parents[0].sha===oldHead&&link.files?.length===expected.size&&
-   new Set(link.files.map(x=>x.filename)).size===expected.size&&link.files.every(x=>x.status==='modified'&&expected.has(x.filename)&&x.sha===expected.get(x.filename)))
-  await checkPrevious47(oldHead)
- }
- const checkPrevious47=async prior=>{
-  // Previous maintenance was not a release. Check the exact pair and their receipts.
-  const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
-  const closed=latest.workflow_runs
-  must(r.workflow_id===472244456&&latest.total_count===2&&closed.length===2&&closed.every(x=>
-   x.status==='completed'&&x.run_attempt===1&&x.head_sha===prior&&x.head_branch==='main'&&x.event==='workflow_dispatch'&&
-   x.repository?.id===1439891608&&x.head_repository?.id===1439891608&&isOwner(x.actor)&&isOwner(x.triggering_actor)))
-  const w=closed.find(x=>x.path===workflow),a=closed.find(x=>x.path==='.github/workflows/leaves-sandbox-app-check.yml')
-  must(w?.id===52485612337&&w.workflow_id===r.workflow_id&&w.conclusion==='success'&&w.created_at==='2026-12-29T08:53:01Z'&&
-   Date.parse(w.created_at)+1200000<=start&&a?.id===52486359213&&a.workflow_id===464896450&&a.conclusion==='failure'&&
-   a.created_at==='2026-12-29T08:57:56Z'&&a.display_title==='Sandbox | stage-sandbox-maintenance | 81-100015-100016-3e1cd2b1-7c67268cb33466ec90f9c5753f87ab2d66f537e63f4e166eb1916a878c6e9ec9')
-  for(const x of [a,w]){
-   const reviews=await get('actions/runs/'+x.id+'/approvals')
-   must(Array.isArray(reviews)&&reviews.length===1&&reviews[0].state==='approved'&&isOwner(reviews[0].user)&&
-    reviews[0].environments?.length===1&&reviews[0].environments[0].id===31826241560&&reviews[0].environments[0].name===environment)
-  }
-  const outputA=await get('actions/runs/'+a.id+'/artifacts')
-  must(outputA.total_count===0&&outputA.artifacts?.length===0)
-  const outputW=await get('actions/runs/'+w.id+'/artifacts'),proof=outputW.artifacts?.[0]
-  must(outputW.total_count===1&&outputW.artifacts.length===1&&proof.id===18129912256&&proof.name==='leaves-window-52485612337-1'&&
-   proof.workflow_run?.id===w.id&&proof.workflow_run?.head_sha===prior&&proof.digest==='sha256:2e81d8c3d48106a0f7228e2c85b286a7e8b7d2a0b43adedf23d3d031a5ea2fc6')
-  const oldHead='9f9bcb665c35b071a6b9c488da80df1e1a211b33',link=await get('commits/'+prior)
-  const expected=new Map([[".github/maintenance/clean-cutover/window.mjs","2c80ad5785fd150178954fe74274ed192e130d5b"]])
-  must(link.sha===prior&&link.parents?.length===1&&link.parents[0].sha===oldHead&&link.files?.length===expected.size&&
-   new Set(link.files.map(x=>x.filename)).size===expected.size&&link.files.every(x=>x.status==='modified'&&expected.has(x.filename)&&x.sha===expected.get(x.filename)))
-  await checkPrevious46(oldHead)
- }
- const checkPrevious46=async prior=>{
-  // Previous maintenance was not a release. Check the exact pair and their receipts.
-  const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
-  const closed=latest.workflow_runs
-  must(r.workflow_id===472244456&&latest.total_count===2&&closed.length===2&&closed.every(x=>
-   x.status==='completed'&&x.run_attempt===1&&x.head_sha===prior&&x.head_branch==='main'&&x.event==='workflow_dispatch'&&
-   x.repository?.id===1439891608&&x.head_repository?.id===1439891608&&isOwner(x.actor)&&isOwner(x.triggering_actor)))
-  const w=closed.find(x=>x.path===workflow),a=closed.find(x=>x.path==='.github/workflows/leaves-sandbox-app-check.yml')
-  must(w?.id===52481933958&&w.workflow_id===r.workflow_id&&w.conclusion==='success'&&w.created_at==='2026-12-29T08:29:11Z'&&
-   Date.parse(w.created_at)+1200000<=start&&a?.id===52482316194&&a.workflow_id===464896450&&a.conclusion==='failure'&&
-   a.created_at==='2026-12-29T08:31:35Z'&&a.display_title==='Sandbox | stage-sandbox-maintenance | 81-100015-100016-3e1cd2b1-a169d766aed9259c0b702be342fcf91a71d10b51d0056e913baf772a7315c984')
-  for(const x of [a,w]){
-   const reviews=await get('actions/runs/'+x.id+'/approvals')
-   must(Array.isArray(reviews)&&reviews.length===1&&reviews[0].state==='approved'&&isOwner(reviews[0].user)&&
-    reviews[0].environments?.length===1&&reviews[0].environments[0].id===31826241560&&reviews[0].environments[0].name===environment)
-  }
-  const outputA=await get('actions/runs/'+a.id+'/artifacts')
-  must(outputA.total_count===0&&outputA.artifacts?.length===0)
-  const outputW=await get('actions/runs/'+w.id+'/artifacts'),proof=outputW.artifacts?.[0]
-  must(outputW.total_count===1&&outputW.artifacts.length===1&&proof.id===18126764094&&proof.name==='leaves-window-52481933958-1'&&
-   proof.workflow_run?.id===w.id&&proof.workflow_run?.head_sha===prior&&proof.digest==='sha256:4b88dff754c05c3bcf4151e773cc6820db4181b299e9fe43d44a00ab6cb63b9b')
-  const oldHead='5adbbf26bc0f8b4af69b0b87b755d220faec253c',link=await get('commits/'+prior)
-  const expected=new Map([[".github/workflows/leaves-sandbox-app-check.yml","f394fb9ce290208eae03a2a904dcd87e99ef654a"],[".github/maintenance/clean-cutover/publish.mjs","86bc7250daca495cdfb534e039f9495ca3a8b88c"],[".github/maintenance/clean-cutover/window.mjs","475aeb9f7450789e555ed21cae0dd17dbc438590"]])
-  must(link.sha===prior&&link.parents?.length===1&&link.parents[0].sha===oldHead&&link.files?.length===expected.size&&
-   new Set(link.files.map(x=>x.filename)).size===expected.size&&link.files.every(x=>x.status==='modified'&&expected.has(x.filename)&&x.sha===expected.get(x.filename)))
-  await checkPrevious45(oldHead)
- }
- const checkPrevious45=async prior=>{
-  // The former window and the failed preparation are history, never a grant.
-  const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
-  const closed=latest.workflow_runs
-  must(r.workflow_id===472244456&&latest.total_count===2&&closed.length===2&&closed.every(x=>
-   x.status==='completed'&&x.run_attempt===1&&x.head_sha===prior&&x.head_branch==='main'&&x.event==='workflow_dispatch'&&
-   x.repository?.id===1439891608&&x.head_repository?.id===1439891608&&isOwner(x.actor)&&isOwner(x.triggering_actor)))
-  const w=closed.find(x=>x.path===workflow),a=closed.find(x=>x.path==='.github/workflows/leaves-sandbox-app-check.yml')
-  must(w?.id===52476650764&&w.workflow_id===r.workflow_id&&w.conclusion==='success'&&w.created_at==='2026-12-29T07:53:46Z'&&
-   Date.parse(w.created_at)+1200000<=start&&a?.id===52477381332&&a.workflow_id===464896450&&a.conclusion==='failure'&&
-   a.created_at==='2026-12-29T07:59:03Z'&&a.display_title==='Sandbox | stage-sandbox-maintenance | 81-100015-100016-3e1cd2b1-5f4d8e1cfb1cf488b111d34eed666269da272868886cf4cbf81b75c9492045fb')
-  // Same API, via the existing authenticated read client. Never approve from an old review.
-  for(const x of [a,w]){
-   const reviews=await get('actions/runs/'+x.id+'/approvals')
-   must(Array.isArray(reviews)&&reviews.length===1&&reviews[0].state==='approved'&&isOwner(reviews[0].user)&&
-    reviews[0].environments?.length===1&&reviews[0].environments[0].id===31826241560&&reviews[0].environments[0].name===environment)
-  }
-  const outputA=await get('actions/runs/'+a.id+'/artifacts')
-  must(outputA.total_count===0&&outputA.artifacts?.length===0)
-  const outputW=await get('actions/runs/'+w.id+'/artifacts'),proof=outputW.artifacts?.[0]
-  must(outputW.total_count===1&&outputW.artifacts.length===1&&proof.id===18126415686&&proof.name==='leaves-window-52476650764-1'&&
-   proof.workflow_run?.id===w.id&&proof.workflow_run?.head_sha===prior&&proof.digest==='sha256:3908a9b353dfbb79fa0977d51d9988862697effe45968fbf8d507c5eb592c568')
-  const oldHead='4acccefb645dacb49e853b104b57b56f917fefda',link=await get('commits/'+prior)
-  must(link.sha===prior&&link.parents?.length===1&&link.parents[0].sha===oldHead&&link.files?.length===1&&
-   link.files[0].status==='modified'&&link.files[0].filename===script&&link.files[0].sha==='fd81a98ed5c90b1e850af14c4948388ce917348a')
-  await checkHistory(oldHead)
- }
- const checkHistory=async prior=>{
-  // A failed window never authorizes a release. This successor must be a fresh, separately reviewed job.
-  const halted=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
-  const last=halted.workflow_runs?.[0]
-  must(halted.total_count===1&&halted.workflow_runs.length===1&&last?.id===52473390818&&last.workflow_id===r.workflow_id&&
-   last.head_sha===prior&&last.head_branch==='main'&&last.path===workflow&&last.event==='workflow_dispatch'&&last.run_attempt===1&&
-   last.repository?.id===1439891608&&last.head_repository?.id===1439891608&&isOwner(last.actor)&&isOwner(last.triggering_actor)&&
-   last.status==='completed'&&last.conclusion==='failure'&&last.created_at==='2026-12-29T07:30:48Z'&&
-   Date.parse(last.created_at)+1200000<=start)
-  const review=await get('actions/runs/'+last.id+'/approvals')
-  must(review.length===1&&review[0].state==='approved'&&isOwner(review[0].user)&&review[0].environments?.length===1&&
-   review[0].environments[0].id===31826241560&&review[0].environments[0].name===environment)
-  const output=await get('actions/runs/'+last.id+'/artifacts')
-  const receipt=output.artifacts?.[0]
-  must(output.total_count===1&&output.artifacts.length===1&&receipt.id===18124302282&&
-   receipt.name==='leaves-window-52473390818-1'&&receipt.workflow_run?.id===last.id&&receipt.workflow_run?.head_sha===prior&&
-   receipt.digest==='sha256:2dd24fcb481d7ed06700e81814858ccb50a97fc60ee061a5630ba0a1146403b8')
-  const previousHead='537820cad0c2df8959a6eae6a442ba86bed1864c'
-  const before=await get('commits/'+prior)
-  must(before.sha===prior&&before.parents?.length===1&&before.parents[0].sha===previousHead&&before.files?.length===1&&
-   before.files[0].status==='modified'&&before.files[0].filename===script)
-  const listed=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+previousHead+'&per_page=3')
-  const old=listed.workflow_runs
-  must(listed.total_count===2&&old.length===2&&old.every(x=>x.head_sha===previousHead&&x.head_branch==='main'&&x.event==='workflow_dispatch'&&x.run_attempt===1&&
-   x.repository?.id===1439891608&&x.head_repository?.id===1439891608&&isOwner(x.actor)&&x.status==='completed'))
-  const prev=old.find(x=>x.path===workflow),stage=old.find(x=>x.path==='.github/workflows/leaves-sandbox-app-check.yml')
-  must(prev?.id===52469206119&&prev.conclusion==='success'&&prev.workflow_id===r.workflow_id&&Date.parse(prev.created_at)+1200000<=start&&
-   stage?.id===52469433651&&stage.workflow_id===464896450&&stage.conclusion==='failure'&&stage.display_title==='Sandbox | stage-sandbox-maintenance | 81-100015-100016-3e1cd2b1-bed134eb72beb927e40eb31e44ac8f797a8d96f552b786045502883f92ede4e0')
-  const priorReviews=await get('actions/runs/'+stage.id+'/approvals')
-  must(Array.isArray(priorReviews)&&priorReviews.length===1&&priorReviews[0].state==='approved'&&isOwner(priorReviews[0].user)&&
-   priorReviews[0].environments?.length===1&&priorReviews[0].environments[0].id===31826241560&&priorReviews[0].environments[0].name===environment)
-  const previousOutput=await get('actions/runs/'+stage.id+'/artifacts')
-  must(previousOutput.total_count===0&&previousOutput.artifacts?.length===0)
+  must(t.sha===prior&&t.tree.sha==='a5bf75c646d443e5ca8d951ae5e51c8bc8b8d706'&&t.parents.length===1&&t.parents[0].sha===a.head_sha&&u.sha===guard&&u.tree.sha==='e05a5041fabc679616e24b4a1a33e27eea0bc78b'&&
+   u.parents.length===2&&u.parents[0].sha==='d9fc0569c6350ee8755738aafaf32bf2697be195'&&u.parents[1].sha===prior)
+  const j=done.jobs.filter(x=>x.name==='publishSandbox')
+  must(done.total_count===done.jobs.length&&j.length===1&&j[0].run_id===prep&&j[0].run_attempt===1&&j[0].head_sha===a.head_sha&&j[0].conclusion==='success'&&
+   j[0].steps.some(x=>x.name==="Publish approved Core to sandbox and revoke grant"&&x.conclusion==='success'))
+  must(a.conclusion==='success'&&a.display_title==='Sandbox | stage-sandbox-maintenance | 81-100015-100017-2c45a67c-0fcc783aed363439ce83f06be927348068c226336a47ffade3ddcda91f0bd1af'&&rev.length===1&&rev[0].state==='approved'&&
+   isOwner(rev[0].user)&&rev[0].environments.length===1&&rev[0].environments[0].id===31826241560&&rev[0].environments[0].name===environment)
+  const stopped=jobs.jobs.filter(x=>x.name==='protected-cutover')
+  must(b.conclusion==='cancelled'&&Date.parse(b.updated_at)<start&&old.length===0&&art.total_count===0&&art.artifacts.length===0&&
+    jobs.total_count===jobs.jobs.length&&stopped.length===1&&stopped[0].run_id===closed&&stopped[0].run_attempt===1&&stopped[0].head_sha===prior&&
+    ['skipped','cancelled'].includes(stopped[0].conclusion)&&!stopped[0].steps?.length)
  }
  const stable=async()=>{
   fresh()
