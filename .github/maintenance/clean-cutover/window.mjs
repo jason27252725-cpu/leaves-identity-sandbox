@@ -7,7 +7,7 @@ import {uploadTar} from './upload.mjs'
 import {rmSync} from 'node:fs'
 import {join,dirname} from 'node:path'
 import {tmpdir} from 'node:os'
-const prior='921ba07b7ad7a3f801c9410bf98c0f3184a887b9', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
+const prior='537820cad0c2df8959a6eae6a442ba86bed1864c', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
 const workflow='.github/workflows/leaves-sandbox-window.yml', script='.github/maintenance/clean-cutover/window.mjs'
 const login='sandbox-maintenance/', windowPath=login+'window.mjs'
 const paths=['index.html',login+'index.html',login+'ui.mjs',login+'identity-client.mjs',windowPath]
@@ -69,8 +69,8 @@ export async function run(mode,e,ports={}){
   must(listed.total_count===2&&old.length===2&&old.every(x=>x.head_sha===prior&&x.head_branch==='main'&&x.event==='workflow_dispatch'&&x.run_attempt===1&&
    x.repository?.id===1439891608&&x.head_repository?.id===1439891608&&isOwner(x.actor)&&x.status==='completed'))
   const prev=old.find(x=>x.path===workflow),stage=old.find(x=>x.path==='.github/workflows/leaves-sandbox-app-check.yml')
-  must(prev?.id===52466078627&&prev.conclusion==='success'&&prev.workflow_id===r.workflow_id&&Date.parse(prev.created_at)+1200000<=start&&
-   stage?.id===52466349566&&stage.workflow_id===464896450&&stage.conclusion==='failure'&&stage.display_title==='Sandbox | stage-sandbox-maintenance | 81-100015-100016-3e1cd2b1-f8071e129b4d7882842c35fd0a0042269e26937ab7880375e82d29585a48a2b3')
+  must(prev?.id===52469206119&&prev.conclusion==='success'&&prev.workflow_id===r.workflow_id&&Date.parse(prev.created_at)+1200000<=start&&
+   stage?.id===52469433651&&stage.workflow_id===464896450&&stage.conclusion==='failure'&&stage.display_title==='Sandbox | stage-sandbox-maintenance | 81-100015-100016-3e1cd2b1-bed134eb72beb927e40eb31e44ac8f797a8d96f552b786045502883f92ede4e0')
   const priorReviews=await get('actions/runs/'+stage.id+'/approvals')
   must(Array.isArray(priorReviews)&&priorReviews.length===1&&priorReviews[0].state==='approved'&&isOwner(priorReviews[0].user)&&
    priorReviews[0].environments?.length===1&&priorReviews[0].environments[0].id===31826241560&&priorReviews[0].environments[0].name===environment)
