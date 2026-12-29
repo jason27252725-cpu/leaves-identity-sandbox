@@ -7,7 +7,7 @@ import {uploadTar} from './upload.mjs'
 import {rmSync} from 'node:fs'
 import {join,dirname} from 'node:path'
 import {tmpdir} from 'node:os'
-const prior='ae93e5179214c892183f34e30c259800b426b2b3', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
+const prior='74ffcf9cbbaf312c05c25003e63abb49ee3f9d54', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
 const workflow='.github/workflows/leaves-sandbox-window.yml', script='.github/maintenance/clean-cutover/window.mjs'
 const login='sandbox-maintenance/', windowPath=login+'window.mjs'
 const paths=['index.html',login+'index.html',login+'ui.mjs',login+'identity-client.mjs',windowPath]
@@ -59,10 +59,24 @@ export async function run(mode,e,ports={}){
  must(id(r.id)===run&&r.run_attempt===1&&r.head_sha===head&&r.path===workflow&&r.head_branch==='main'&&
   r.repository?.id===1439891608&&r.head_repository?.id===1439891608&&r.event==='workflow_dispatch'&&r.status==='in_progress'&&
   valid(id(r.workflow_id))&&isOwner(r.actor)&&isOwner(r.triggering_actor)&&c.sha===head&&c.parents.length===1&&c.parents[0].sha===prior&&
-  c.files.length===2&&c.files.every(f=>f.status==='modified')&&[script,script.replace('/window.mjs','/upload.mjs')].every(k=>c.files.some(f=>f.filename===k)))
+  c.files.length===1&&c.files[0].status==='modified'&&c.files[0].filename===script)
  const start=Date.parse(r.created_at),end=start+1200000
  const fresh=()=>{const t=now();must(t>=start&&t<end)}
+ // Single-use handoff. Nothing from the previous dispatch authorizes this one.
+ const checkPrevious=async()=>{
+  const listed=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
+  const old=listed.workflow_runs
+  must(listed.total_count===2&&old.length===2&&old.every(x=>x.head_sha===prior&&x.head_branch==='main'&&x.event==='workflow_dispatch'&&x.run_attempt===1&&
+   x.repository?.id===1439891608&&x.head_repository?.id===1439891608&&isOwner(x.actor)&&x.status==='completed'))
+  const prev=old.find(x=>x.path===workflow),stage=old.find(x=>x.path==='.github/workflows/leaves-sandbox-app-check.yml')
+  must(prev?.id===52458800838&&prev.conclusion==='success'&&prev.workflow_id===r.workflow_id&&Date.parse(prev.created_at)+1200000<=start&&
+   stage?.id===52459320081&&stage.workflow_id===464896450&&stage.conclusion==='cancelled'&&stage.display_title==='Sandbox | stage-sandbox-maintenance | 81-100015-100016-3e1cd2b1-b8e7cd6b14038d8437e22b6ce749ff08a40cdd29bc7465c3458e46a9468138bf')
+  const priorReviews=await get('actions/runs/'+stage.id+'/approvals')
+  must(Array.isArray(priorReviews)&&priorReviews.length===0)
+ }
  const stable=async()=>{
+  fresh()
+  await checkPrevious()
   fresh()
   const [m,g,list]=await Promise.all([get('git/ref/heads/main'),get('git/ref/heads/leaves-sandbox-guard-v1'),
    get('actions/workflows/'+r.workflow_id+'/runs?event=workflow_dispatch&head_sha='+head+'&per_page=2')])
