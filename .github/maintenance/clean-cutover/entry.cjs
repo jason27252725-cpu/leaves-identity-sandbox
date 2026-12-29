@@ -18,7 +18,7 @@ async function main(){
   const first=await import('./first.mjs'),review=first.readReviewedCutover(e)
   check(review.fingerprint===e.CHECKED_FINGERPRINT)
   const r=await first.openFirstCutoverPorts(review,e)
-  check(r.state==='WAIT_OWNER_ROUTER')
+  check(r.state==='VERIFIED_MIRROR_ONLY')
   console.log(r.state)
  }else{
   check(e.GITHUB_JOB==='publishSandbox'&&['publish-sandbox','stage-sandbox-maintenance'].includes(e.CHECK_MODE))

@@ -1,4 +1,7 @@
-import {api,origin,repo,environment,must,getJson,verifyArchive,issue,gitId} from './delivery.mjs'
+import {api,origin,repo,environment,must,getJson,verifyArchive,issue,gitId,blob,readRelease,matcher} from './delivery.mjs'
+import {assembleReviewed} from './first.mjs'
+import {copyReviewedFiles} from './pages-reviewed-artifact.mjs'
+import {cutoverFingerprint} from './scope.mjs'
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {appendFileSync,mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs'
@@ -10,41 +13,128 @@ import {tmpdir} from 'node:os'
 const prior='a0d21116b16aafd235d30b61fdfbe98dfb1ad2c2', guard='e2a19521feac3870cabeed258fdf0eb5d9394d76'
 const workflow='.github/workflows/leaves-sandbox-window.yml', script='.github/maintenance/clean-cutover/window.mjs'
 const login='sandbox-maintenance/', windowPath=login+'window.mjs'
-const paths=['index.html',login+'index.html',login+'ui.mjs',login+'identity-client.mjs',windowPath]
-const inputs=[["index.html","<!doctype html><html lang=\"zh-Hant\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'\"><meta name=\"robots\" content=\"noindex,nofollow\"><title>LEAVES · 專用沙盒維護</title>\n<style>body{margin:12vh auto;padding:0 6vw;max-width:42rem;font:17px/1.7 system-ui;background:#101010;color:#eee}small{color:#aaa;letter-spacing:.15em}h1{font-size:1.5rem}input,button{font:inherit;display:block;width:100%;box-sizing:border-box;border-radius:10px;padding:.65rem 1rem;margin:.5rem 0 1rem}input{background:#191919;color:white;border:1px solid #666}button{color:#151515;background:#eee;border:none;cursor:pointer}button:disabled{opacity:.5}#out{white-space:pre-line;overflow-wrap:anywhere}a{color:#cef}</style>\n<small>LEAVES · 專用沙盒</small><h1>沙盒維護中</h1><p>暫停使用及更新。請稍後從原網址重新開啟，已送出的工單請勿重送。</p></html>","95dece8cd4f2b5083ebfdf6b559fca8ae0527425ba5ec988a37cea7493f2bbcb"],["sandbox-maintenance/index.html","<!doctype html><html lang=\"zh-Hant\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://gjeenpvcvcmfnwlvmriv.supabase.co https://jason27252725-cpu.github.io/leaves-identity-sandbox/sandbox-maintenance/window.mjs; base-uri 'none'; form-action 'none'\"><meta name=\"robots\" content=\"noindex,nofollow\"><title>LEAVES · 專用沙盒維護</title>\n<style>body{margin:12vh auto;padding:0 6vw;max-width:42rem;font:17px/1.7 system-ui;background:#101010;color:#eee}small{color:#aaa;letter-spacing:.15em}h1{font-size:1.5rem}input,button{font:inherit;display:block;width:100%;box-sizing:border-box;border-radius:10px;padding:.65rem 1rem;margin:.5rem 0 1rem}[hidden]{display:none!important}input{background:#191919;color:white;border:1px solid #666}button{color:#151515;background:#eee;border:none;cursor:pointer}button:disabled{opacity:.5}#out{white-space:pre-line;overflow-wrap:anywhere}a{color:#cef}</style>\n<small>LEAVES · 專用沙盒</small><h1>首次切換確認</h1><p>只限這筆沙盒維護，請先核對工單及指紋。此頁不代替 GitHub 核准。</p><p id=\"out\" role=\"status\">維護頁尚未開放或已退場。</p><label id=\"label\" hidden for=\"code\">沙盒最高管理員通行碼</label><input id=\"code\" type=\"password\" placeholder=\"請先輸入沙盒最高管理員通行碼\" hidden disabled autocomplete=\"off\"><button id=\"go\" hidden disabled></button><a id=\"run\" hidden target=\"_blank\" rel=\"noopener noreferrer\">查看原 GitHub 工作</a><button id=\"stop\">結束本頁驗證</button><script type=\"module\" src=\"./ui.mjs\"></script></html>","ac7370dd36df4abd395d3260f95433b0b7ba8b0ca6468c95011ac268fd6f3282"],["sandbox-maintenance/ui.mjs","import {createIdentityClient} from './identity-client.mjs';\nimport {windowSpec} from './window.mjs';\nconst root='https://jason27252725-cpu.github.io/leaves-identity-sandbox/sandbox-maintenance/';\nconst must=b=>{if(!b)throw Error('HOLD')};\nconst hash=/^[a-f0-9]{64}$/,version=/^v\\d+\\.\\d+\\.\\d+-auto\\.[1-9]\\d{5}$/;\nexport function maintenance(doc,win,net=globalThis.fetch){\n const get=id=>doc.getElementById(id),code=get('code'),go=get('go'),out=get('out'),run=get('run');\n const make=()=>createIdentityClient({config:{environment:'sandbox'},fetchImpl:net});\n const client=make();let second=null,busy=false,phase='closed',ticket=null,challenge=null,deadline=0,timer,retired=false;\n const owner=p=>p?.role==='owner'&&p.environment==='sandbox'&&p.state==='active'&&p.permissions?.['technical.release']==='company';\n const check=()=>must(!retired&&win.top===win.self&&win.location.href===root&&windowSpec.enabled===true&&\n   Date.now()>=windowSpec.start&&Date.now()<windowSpec.end&&windowSpec.end-windowSpec.start<=1200000&&\n   (!deadline||Date.now()<deadline));\n function display(step,msg,label=''){\n  phase=step;out.textContent=msg;code.value='';\n  const login=['login','verify'].includes(step);\n  code.hidden=get('label').hidden=!login;code.disabled=!login;\n  go.hidden=!label;go.disabled=busy||!label;go.textContent=label;\n  run.hidden=true;run.removeAttribute('href');\n }\n function close(reason=''){\n  retired=true;win.clearTimeout(timer);client.forget();second?.forget();challenge=null;ticket=null;\n  display('closed',(typeof reason==='string'&&reason?reason:'此頁已關閉或驗證未完成。')+'請核對原工單，請勿重送。');\n }\n function expire(t){deadline=t;win.clearTimeout(timer);timer=win.setTimeout(close,Math.max(0,t-Date.now()))}\n const original=async()=>{\n  check();\n  const r=await net(root+'window.mjs',{cache:'no-store',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(5000)});\n  must(r.ok&&(await r.text())==='export const windowSpec=Object.freeze('+JSON.stringify(windowSpec)+');\\n');\n  check();\n };\n let followed=false;\n const send=async(action,payload={})=>{\n  check();const r=await client.service('publisher',{action,payload},{mutation:['maintenance-stage','maintenance-owner-confirm'].includes(action)||action==='cutover-owner-confirm'||action==='cutover-owner-follow'});\n  check();return r;\n };\n function show(r){\n  if(r.state==='PREPARE'){\n   must(!ticket&&/^sb-only-[0-9a-f-]+$/.test(r.job)&&/^[1-9][0-9]+$/.test(r.run)&&r.attempt===1&&\n     version.test(r.base)&&version.test(r.target)&&[r.plan,r.spec,r.manifest].every(x=>hash.test(x))&&/^[0-9a-f]{40}$/.test(r.parent))\n   ticket=r\n   display('prepare',['只準備候選，網站尚不切換',r.base+' → '+r.target,'工單 '+r.job,'準備工作 '+r.run,'底稿 '+r.parent,'計畫 '+r.plan,'規格 '+r.spec,'清單 '+r.manifest].join('\\n'),'核對後驗證本人')\n   return\n  }\n  must(/^sb-only-[1-9][0-9]{0,8}-[1-9]\\d{5}-[1-9]\\d{5}-[a-f0-9]{8}-[a-f0-9]{12}$/.test(r.job)&&\n    /^[1-9][0-9]{0,19}$/.test(r.run)&&r.attempt===1&&hash.test(r.output)&&hash.test(r.manifest)&&hash.test(r.fingerprint)&&\n    version.test(r.base)&&version.test(r.target)&&/^[a-f0-9]{40}$/.test(r.source)&&\n    Number.isSafeInteger(r.until)&&Date.now()<r.until&&r.until<=windowSpec.end&&\n    (!ticket||ticket.job===r.job&&ticket.fingerprint===r.fingerprint&&ticket.run===r.run));\n  const msg=[r.base+' → '+r.target,'工單 '+r.job,'GitHub '+r.run+' · 第一次執行','提交 '+r.source,\n   '產物 '+r.output,'清單 '+r.manifest,'本次核准 '+r.fingerprint,'期限 '+new Date(r.until).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+' 台灣時間'].join('\\n');\n  ticket=r;expire(r.until);\n  if(r.state==='OWNER_RECORDED'){\n   display('recorded','已記錄本人確認。請保留此分頁。請等管理端核對原單完成，再到 GitHub 核准同一筆工作，勿重跑。\\n'+msg);\n   run.href='https://github.com/jason27252725-cpu/leaves-identity-sandbox/actions/runs/'+r.run+'/attempts/1';\n   run.hidden=false;return;\n  }\n  must(r.state==='AWAIT_OWNER');display('review',msg,'核對相符，開始本人驗證');\n }\n async function start(){\n  try{await original();expire(windowSpec.end);display('login','請用沙盒最高管理員身分登入。','登入並查原單')}catch{close()}\n }\n async function act(){\n  if(retired||busy||go.disabled||go.hidden)return;\n  if((phase==='login'||phase==='verify')&&!code.value.trim()){\n   try{check()}catch{close();return}\n   code.value='';code.placeholder='請先輸入沙盒最高管理員通行碼';code.focus();return\n  }\n  busy=true;go.disabled=true;\n  const stage=phase;\n  let why='';\n  try{\n   await original();\n   if(stage==='login'){\n    const pending=client.login(code.value,'LEAVES sandbox maintenance');code.value='';\n    const {person}=await pending;must(owner(person));\n    show(await send('cutover-owner-review'));\n   }else if(stage==='prepare'){\n    why='本人驗證請求未取得可核對的回覆。'\n    const r=await send('maintenance-owner-challenge')\n    if(r.job!==ticket.job||r.runner!==ticket.run||r.plan!==ticket.plan||r.spec!==ticket.spec){close('驗證回覆與原工單或指紋不一致。');return}\n    if(!/^SBX-[0-9a-f]{32}$/.test(r.challenge?.label)||!Number.isSafeInteger(r.challenge.until)){close('驗證回覆缺少有效標記或期限。');return}\n    if(r.challenge.until<=Date.now()){close('裝置顯示驗證已逾兩分鐘，請核對系統時間。');return}\n    why='無法顯示第二次驗證。'\n    must(r.job===ticket.job&&r.runner===ticket.run&&r.plan===ticket.plan&&r.spec===ticket.spec&&\n      /^SBX-[0-9a-f]{32}$/.test(r.challenge?.label)&&r.challenge.until>Date.now())\n    challenge=r.challenge;expire(Math.min(deadline,challenge.until))\n    display('verify',out.textContent,'驗證本人並顯示準備按鈕')\n   }else if(stage==='review'){\n    const {job,fingerprint}=ticket;\n    const r=await send('cutover-owner-challenge',{job,fingerprint});\n    must(r.job===job&&r.fingerprint===fingerprint&&/^SBX-[0-9a-f]{32}$/.test(r.challenge?.label)&&\n      r.challenge.bound===fingerprint&&Number.isSafeInteger(r.challenge.until)&&r.challenge.until>Date.now());\n    challenge=r.challenge;expire(Math.min(deadline,challenge.until));\n    display('verify',out.textContent+'\\n請再次驗證本人。','驗證本人，顯示確認按鈕');\n   }else if(stage==='verify'){\n    second=make();const pending=second.login(code.value,challenge.label);code.value='';\n    const {person}=await pending;\n    check();must(owner(person)&&person.employeeId===client.snapshot()?.person.employeeId&&person.revision===client.snapshot()?.person.revision);\n    if(ticket.state==='PREPARE'){\n     display('stage',out.textContent,'只準備此候選')\n     return\n    }\n    display('confirm',out.textContent.split('\\n請再次')[0]+'\\n確認後仍需原 GitHub 工作核准。','只核准這筆沙盒首次切換');\n   }else if(stage==='stage'){\n    const pending=send('maintenance-owner-confirm',{challenge});challenge=null\n    display('waiting','正在核對準備工作，請勿重送。')\n    const r=await pending\n    must(r.job===ticket.job&&r.runner===ticket.run&&r.proof?.mac)\n    expire(windowSpec.end)\n    const payload={proof:r.proof}\n    let seen\n    try{seen=await send('maintenance-stage',payload)}catch{}\n    if(seen?.status!=='STAGED')seen=await send('maintenance-stage-status',payload)\n    must(seen.status==='STAGED'&&seen.count===9&&seen.job===ticket.job&&seen.runner===ticket.run)\n    display('prepared','已準備 '+ticket.job+'。尚未切換，待同一工單的切換工作就緒後重新開啟本頁。')\n    client.forget();second?.forget()\n   }else if(stage==='confirm'){\n    const {job,fingerprint}=ticket;const local=challenge;challenge=null;\n    display('waiting','正在核對原工單，請勿重送。');\n    let r;\n    try{r=await send('cutover-owner-confirm',{job,fingerprint,challenge:local})}\n    catch{r=await send('cutover-owner-review')}\n    must(r.state==='OWNER_RECORDED');show(r);\n    await second.logout().catch(()=>{});second=null;\n    if(!followed){\n     followed=true;\n     const finish=async()=>{\n      try{\n       const result=await send('cutover-owner-follow',{job,fingerprint});\n       if(result.state==='WAIT_PAGES'){win.setTimeout(finish,4500);return}\n       must(result.state==='ROUTER_RECORDED'&&result.job===job);\n       display('finished','已核對切版，正在等待原工單完整驗收。請勿重送。');\n       client.forget();\n      }catch{close()}\n     };\n     win.setTimeout(finish,1000);\n    }\n   }\n  }catch{close(why)}finally{busy=false;go.disabled=go.hidden||retired;code.value=''}\n }\n go.onclick=act;win.addEventListener('pagehide',close,{once:true});\n get('stop').onclick=()=>{const b=second;const done=Promise.allSettled([client.logout(),b?.logout()]);close();return done};\n return start();\n}\nif(typeof window!=='undefined')void maintenance(document,window);","3f49d623d389e3ca27629bb3f1a4551e4ebcd469d45e247b05ea7c73e02dd566"],["sandbox-maintenance/identity-client.mjs","// Reconstructed from deployed r18 gateway contracts on 2026-10-31.\n// This is new candidate code, not a recovered copy of the missing frontend.\nconst ENDPOINT='https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-identity-gateway';\nconst error=(code,verificationRequired=false)=>Object.assign(new Error(code),{code,verificationRequired});\nconst validToken=t=>typeof t==='string'&&/^lid1_[a-f0-9]{64}$/.test(t);\nexport function createIdentityClient({fetchImpl=globalThis.fetch,now=Date.now,elapsed=()=>performance.now(),timeoutMs=20000,config=globalThis.LEAVES_IDENTITY_CONFIG}={}){\n const environment=config?.environment||'sandbox';\n const expected=ENDPOINT;\n if(environment!=='sandbox'||(config?.endpoint&&config.endpoint!==expected))throw error('ENVIRONMENT_FORBIDDEN');\n const endpointBase=expected,routerBase=environment==='stable'?expected.replace('leaves-identity-gateway','leaves-identity-site-router'):expected.replace('leaves-identity-gateway','leaves-site-router');\n let epoch=0,session=null,preview=null,previewSequence=0,refreshSequence=0,appliedRefresh=0;\n const inflight=new Set();\n function clear(){epoch++;session=null;preview=null;previewSequence++;for(const c of inflight)c.abort();inflight.clear();}\n function snapshot(){return session?structuredClone({person:session.person,expiresAt:session.expiresAt,maintenance:session.maintenance||{active:false,message:''}}):null;}\n function active(){if(!session||session.expiresAt<=now()){clear();throw error('AUTH_REQUIRED');}return session;}\n async function send(body,{authToken=null,mutation=false,capturedEpoch=epoch,service='identity',signal=null,requestTimeout=timeoutMs}={}){\n  const controller=new AbortController();inflight.add(controller);\n  const cancel=()=>controller.abort();if(signal?.aborted){inflight.delete(controller);throw error('AI_CANCELLED');}signal?.addEventListener('abort',cancel,{once:true});\n  const timer=setTimeout(cancel,service==='identity'?requestTimeout:Math.max(timeoutMs,180000));\n  try{\n   const endpoint=service==='progress'?endpointBase.replace('leaves-identity-gateway','leaves-release-progress'):service==='identity'?endpointBase:service==='release'?endpointBase+'/release':service==='publisher'?endpointBase.replace('leaves-identity-gateway','leaves-website-publisher'):routerBase;\n   const r=await fetchImpl(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(service==='release'?{'x-leaves-environment':environment}:{}),...(authToken?{Authorization:'Bearer '+authToken}:{})},body:JSON.stringify({...body,environment}),signal:controller.signal,redirect:'error',cache:'no-store'});\n   const data=await r.json();\n   if(capturedEpoch!==epoch)throw error('STALE_SESSION',mutation);\n   if(signal?.aborted)throw error('AI_CANCELLED');\n   if(!r.ok||data?.ok!==true){\n    const code=/^[A-Z][A-Z0-9_]{1,80}$/.test(data?.code||'')?data.code:'SERVICE_UNAVAILABLE';\n    if(['AUTH_REQUIRED','AUTH_REVOKED'].includes(code))clear();\n    throw Object.assign(error(code,!!data?.verificationRequired||(mutation&&r.status>=500)),{diagnostics:data?.diagnostics});\n   }\n   return data;\n  }catch(e){\n   if(capturedEpoch!==epoch&&e.code!=='AUTH_REQUIRED'&&e.code!=='AUTH_REVOKED')throw error('STALE_SESSION',mutation);\n   if(typeof e.code==='string')throw e;\n   if(signal?.aborted)throw error('AI_CANCELLED');\n   throw error('SERVICE_UNAVAILABLE',mutation);\n  }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);inflight.delete(controller);}\n }\n function validPerson(p){return p&&typeof p.employeeId==='string'&&p.employeeId.length>0&&p.environment===environment&&p.state==='active'&&p.permissions&&typeof p.permissions==='object'&&!Array.isArray(p.permissions);}\n async function login(code,device='裝置'){\n  clear();const capturedEpoch=epoch;\n  if(typeof code!=='string'||!code.trim()||code.length>160)throw error('AUTH_FAILED');\n  const data=await send({action:'login',code:code.trim(),device},{capturedEpoch});\n  if(capturedEpoch!==epoch)throw error('STALE_SESSION');\n  if(!validToken(data.token)||!validPerson(data.person)||!Number.isFinite(data.expiresAt)||data.expiresAt<=now())throw error('INVALID_SESSION');\n  session={token:data.token,person:structuredClone(data.person),expiresAt:data.expiresAt};return snapshot();\n }\n async function call(action,payload={},options={}){\n  // Identity mutation is only available through preview/confirm below.\n  if(['login','logout','plan','commit'].includes(action)||action.startsWith('public.'))throw error('USE_EXPLICIT_METHOD');\n  const s=active();return send({action,payload},{authToken:s.token,mutation:options.mutation!==false,signal:options.signal,requestTimeout:action==='ai.chat'||action==='ai.source'&&payload?.kind==='x1Report'?70000:timeoutMs});\n }\n async function refresh({visible=true}={}){\n  const s=active(),at=epoch,sequence=++refreshSequence;\n  const data=await send({action:'me',payload:{visible}},{authToken:s.token,capturedEpoch:at});\n  if(at!==epoch||session?.token!==s.token)throw error('STALE_SESSION');\n  if(!validPerson(data.person)||data.person.employeeId!==session.person.employeeId){clear();throw error('INVALID_SESSION');}\n  const oldRevision=session.person.revision,newRevision=data.person.revision;\n  if(Number.isSafeInteger(oldRevision)&&Number.isSafeInteger(newRevision)&&newRevision<oldRevision||\n     sequence<appliedRefresh&&newRevision===oldRevision)return snapshot();\n  if(newRevision!==oldRevision){preview=null;previewSequence++;}\n  appliedRefresh=Math.max(appliedRefresh,sequence);\n  session={...session,person:structuredClone(data.person),maintenance:structuredClone(data.maintenance||{active:false,message:''})};return snapshot();\n }\n async function plan(payload){\n  const s=active(),seq=++previewSequence;preview=null;\n  const started=elapsed();\n  const data=await send({action:'plan',payload},{authToken:s.token,mutation:true});\n  if(seq!==previewSequence)throw error('STALE_PREVIEW');\n  const expiresAt=typeof data.expiresAt==='number'?data.expiresAt:Date.parse(data.expiresAt);\n  if(typeof data.planId!=='string'||!data.preview||!Number.isFinite(expiresAt))throw error('INVALID_PREVIEW');\n  const serviceTime=Number.isFinite(data.serverTimeMs)?data.serverTimeMs:now();\n  const lifetime=Math.min(600000,expiresAt-serviceTime);\n  if(lifetime<=0||elapsed()-started>=lifetime)throw error('STALE_PREVIEW');\n  preview={id:data.planId,deadline:started+lifetime};return structuredClone(data);\n }\n async function confirm(planId,confirmation){\n  const s=active();\n  if(confirmation!=='CONFIRM_IDENTITY_CHANGE')throw error('CONFIRMATION_REQUIRED');\n  if(!preview||preview.id!==planId||preview.deadline<=elapsed())throw error('STALE_PREVIEW');\n  // Consume before sending: double clicks and uncertain responses never auto-repeat a write.\n  preview=null;previewSequence++;\n  return send({action:'commit',payload:{planId,confirm:confirmation}},{authToken:s.token,mutation:true});\n }\n async function logout(){\n  const old=session;clear();if(!old)return {ok:true,serverRevoked:false};\n  // Capture the new epoch so a late logout response cannot invalidate another login.\n  await send({action:'logout',payload:{}},{authToken:old.token,mutation:true});\n  return {ok:true,serverRevoked:true};\n }\n async function watchTeamDay(date,{signal,onEvent=()=>{}}={}){\n  const s=active(),capturedEpoch=epoch,controller=new AbortController();inflight.add(controller);const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)controller.abort();\n  const timeout=setTimeout(abort,125000);let reader;\n  try{\n   const r=await fetchImpl(endpointBase,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+s.token},body:JSON.stringify({action:'team.events',environment,payload:{date}}),signal:controller.signal,redirect:'error',cache:'no-store'});\n   if(!r.ok||!r.headers.get('Content-Type')?.startsWith('text/event-stream')){let data;try{data=await r.json();}catch{}throw error(/^[A-Z][A-Z0-9_]{1,80}$/.test(data?.code||'')?data.code:'TEAM_EVENTS_UNAVAILABLE');}\n   reader=r.body.getReader();let buffer='';const decoder=new TextDecoder();\n   while(!controller.signal.aborted){const {done,value}=await reader.read();if(done)break;if(capturedEpoch!==epoch)throw error('STALE_SESSION');buffer+=decoder.decode(value,{stream:true});if(buffer.length>32768)throw error('TEAM_EVENTS_UNAVAILABLE');let end;\n    while((end=buffer.indexOf('\\n\\n'))>=0){const packet=buffer.slice(0,end);buffer=buffer.slice(end+2);for(const line of packet.split('\\n'))if(line.startsWith('data: ')){const event=JSON.parse(line.slice(6));if(event.type==='error')throw error(event.code||'TEAM_EVENTS_UNAVAILABLE');if(event.environment!==environment||event.date!==date)throw error('ENVIRONMENT_FORBIDDEN');if(['ready','changed'].includes(event.type))onEvent(event);}}\n   }\n  }catch(e){if(!controller.signal.aborted)throw typeof e.code==='string'?e:error('TEAM_EVENTS_UNAVAILABLE');}\n  finally{clearTimeout(timeout);signal?.removeEventListener('abort',abort);inflight.delete(controller);try{await reader?.cancel();}catch{}}\n }\n function leavePresence(){if(!session)return;fetchImpl(endpointBase,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.token},body:JSON.stringify({action:'presence',environment,payload:{action:'leave'}}),keepalive:true,redirect:'error',cache:'no-store'}).catch(()=>{});}\n return Object.freeze({login,logout,refresh,call,plan,confirm,snapshot,forget:clear,leavePresence,watchTeamDay,\n  service:(service,body,{mutation=false}={})=>{if((service==='progress'&&environment!=='stable')||service!=='publisher')throw error('BAD_SERVICE');return send(body,{authToken:active().token,mutation,service});},\n  status:()=>send({action:'public.status'}),\n  branding:()=>send({action:'public.branding'}),\n  cancelPreview:()=>{preview=null;previewSequence++;}});\n}\n","6455e2c21792b42cf1c163c5c5b8262f9b8892106f9bd7086d25f0df4c2182e2"]]
+const inputs=[["index.html","<!doctype html><html lang=\"zh-Hant\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://gjeenpvcvcmfnwlvmriv.supabase.co https://jason27252725-cpu.github.io/leaves-identity-sandbox/sandbox-maintenance/window.mjs; base-uri 'none'; form-action 'none'\"><meta name=\"robots\" content=\"noindex,nofollow\"><title>LEAVES · 專用沙盒維護</title>\n<style>body{margin:12vh auto;padding:0 6vw;max-width:42rem;font:17px/1.7 system-ui;background:#101010;color:#eee}small{color:#aaa;letter-spacing:.15em}h1{font-size:1.5rem}input,button{font:inherit;display:block;width:100%;box-sizing:border-box;border-radius:10px;padding:.65rem 1rem;margin:.5rem 0 1rem}[hidden]{display:none!important}input{background:#191919;color:white;border:1px solid #666}button{color:#151515;background:#eee;border:none;cursor:pointer}button:disabled{opacity:.5}#out{white-space:pre-line;overflow-wrap:anywhere}a{color:#cef}</style>\n<small>LEAVES · 專用沙盒</small><h1>核對第 53 筆同步</h1><p>只同步已發布的版本指標與回執。原登入頁不變。此頁不代替 GitHub 核准。</p><p id=\"out\" role=\"status\">維護頁尚未開放或已退場。</p><label id=\"label\" hidden for=\"code\">沙盒最高管理員通行碼</label><input id=\"code\" type=\"password\" placeholder=\"請先輸入沙盒最高管理員通行碼\" hidden disabled autocomplete=\"off\"><button id=\"go\" hidden disabled></button><a id=\"run\" hidden target=\"_blank\" rel=\"noopener noreferrer\">查看原 GitHub 工作</a><button id=\"stop\">結束本頁驗證</button><script type=\"module\" src=\"./ui.mjs\"></script></html>","a19f3ce1f4098a8c416955c65b4a6a1e8fb08e477597a4091e0edeba9fcafc82"],["identity-client.mjs","// Reconstructed from deployed r18 gateway contracts on 2026-10-31.\n// This is new candidate code, not a recovered copy of the missing frontend.\nconst ENDPOINT='https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-identity-gateway';\nconst error=(code,verificationRequired=false)=>Object.assign(new Error(code),{code,verificationRequired});\nconst validToken=t=>typeof t==='string'&&/^lid1_[a-f0-9]{64}$/.test(t);\nexport function createIdentityClient({fetchImpl=globalThis.fetch,now=Date.now,elapsed=()=>performance.now(),timeoutMs=20000,config=globalThis.LEAVES_IDENTITY_CONFIG}={}){\n const environment=config?.environment||'sandbox';\n const expected=ENDPOINT;\n if(environment!=='sandbox'||(config?.endpoint&&config.endpoint!==expected))throw error('ENVIRONMENT_FORBIDDEN');\n const endpointBase=expected,routerBase=environment==='stable'?expected.replace('leaves-identity-gateway','leaves-identity-site-router'):expected.replace('leaves-identity-gateway','leaves-site-router');\n let epoch=0,session=null,preview=null,previewSequence=0,refreshSequence=0,appliedRefresh=0;\n const inflight=new Set();\n function clear(){epoch++;session=null;preview=null;previewSequence++;for(const c of inflight)c.abort();inflight.clear();}\n function snapshot(){return session?structuredClone({person:session.person,expiresAt:session.expiresAt,maintenance:session.maintenance||{active:false,message:''}}):null;}\n function active(){if(!session||session.expiresAt<=now()){clear();throw error('AUTH_REQUIRED');}return session;}\n async function send(body,{authToken=null,mutation=false,capturedEpoch=epoch,service='identity',signal=null,requestTimeout=timeoutMs}={}){\n  const controller=new AbortController();inflight.add(controller);\n  const cancel=()=>controller.abort();if(signal?.aborted){inflight.delete(controller);throw error('AI_CANCELLED');}signal?.addEventListener('abort',cancel,{once:true});\n  const timer=setTimeout(cancel,service==='identity'?requestTimeout:Math.max(timeoutMs,180000));\n  try{\n   const endpoint=service==='progress'?endpointBase.replace('leaves-identity-gateway','leaves-release-progress'):service==='identity'?endpointBase:service==='release'?endpointBase+'/release':service==='publisher'?endpointBase.replace('leaves-identity-gateway','leaves-website-publisher'):routerBase;\n   const r=await fetchImpl(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(service==='release'?{'x-leaves-environment':environment}:{}),...(authToken?{Authorization:'Bearer '+authToken}:{})},body:JSON.stringify({...body,environment}),signal:controller.signal,redirect:'error',cache:'no-store'});\n   const data=await r.json();\n   if(capturedEpoch!==epoch)throw error('STALE_SESSION',mutation);\n   if(signal?.aborted)throw error('AI_CANCELLED');\n   if(!r.ok||data?.ok!==true){\n    const code=/^[A-Z][A-Z0-9_]{1,80}$/.test(data?.code||'')?data.code:'SERVICE_UNAVAILABLE';\n    if(['AUTH_REQUIRED','AUTH_REVOKED'].includes(code))clear();\n    throw Object.assign(error(code,!!data?.verificationRequired||(mutation&&r.status>=500)),{diagnostics:data?.diagnostics});\n   }\n   return data;\n  }catch(e){\n   if(capturedEpoch!==epoch&&e.code!=='AUTH_REQUIRED'&&e.code!=='AUTH_REVOKED')throw error('STALE_SESSION',mutation);\n   if(typeof e.code==='string')throw e;\n   if(signal?.aborted)throw error('AI_CANCELLED');\n   throw error('SERVICE_UNAVAILABLE',mutation);\n  }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);inflight.delete(controller);}\n }\n function validPerson(p){return p&&typeof p.employeeId==='string'&&p.employeeId.length>0&&p.environment===environment&&p.state==='active'&&p.permissions&&typeof p.permissions==='object'&&!Array.isArray(p.permissions);}\n async function login(code,device='裝置'){\n  clear();const capturedEpoch=epoch;\n  if(typeof code!=='string'||!code.trim()||code.length>160)throw error('AUTH_FAILED');\n  const data=await send({action:'login',code:code.trim(),device},{capturedEpoch});\n  if(capturedEpoch!==epoch)throw error('STALE_SESSION');\n  if(!validToken(data.token)||!validPerson(data.person)||!Number.isFinite(data.expiresAt)||data.expiresAt<=now())throw error('INVALID_SESSION');\n  session={token:data.token,person:structuredClone(data.person),expiresAt:data.expiresAt};return snapshot();\n }\n async function call(action,payload={},options={}){\n  // Identity mutation is only available through preview/confirm below.\n  if(['login','logout','plan','commit'].includes(action)||action.startsWith('public.'))throw error('USE_EXPLICIT_METHOD');\n  const s=active();return send({action,payload},{authToken:s.token,mutation:options.mutation!==false,signal:options.signal,requestTimeout:action==='ai.chat'||action==='ai.source'&&payload?.kind==='x1Report'?70000:timeoutMs});\n }\n async function refresh({visible=true}={}){\n  const s=active(),at=epoch,sequence=++refreshSequence;\n  const data=await send({action:'me',payload:{visible}},{authToken:s.token,capturedEpoch:at});\n  if(at!==epoch||session?.token!==s.token)throw error('STALE_SESSION');\n  if(!validPerson(data.person)||data.person.employeeId!==session.person.employeeId){clear();throw error('INVALID_SESSION');}\n  const oldRevision=session.person.revision,newRevision=data.person.revision;\n  if(Number.isSafeInteger(oldRevision)&&Number.isSafeInteger(newRevision)&&newRevision<oldRevision||\n     sequence<appliedRefresh&&newRevision===oldRevision)return snapshot();\n  if(newRevision!==oldRevision){preview=null;previewSequence++;}\n  appliedRefresh=Math.max(appliedRefresh,sequence);\n  session={...session,person:structuredClone(data.person),maintenance:structuredClone(data.maintenance||{active:false,message:''})};return snapshot();\n }\n async function plan(payload){\n  const s=active(),seq=++previewSequence;preview=null;\n  const started=elapsed();\n  const data=await send({action:'plan',payload},{authToken:s.token,mutation:true});\n  if(seq!==previewSequence)throw error('STALE_PREVIEW');\n  const expiresAt=typeof data.expiresAt==='number'?data.expiresAt:Date.parse(data.expiresAt);\n  if(typeof data.planId!=='string'||!data.preview||!Number.isFinite(expiresAt))throw error('INVALID_PREVIEW');\n  const serviceTime=Number.isFinite(data.serverTimeMs)?data.serverTimeMs:now();\n  const lifetime=Math.min(600000,expiresAt-serviceTime);\n  if(lifetime<=0||elapsed()-started>=lifetime)throw error('STALE_PREVIEW');\n  preview={id:data.planId,deadline:started+lifetime};return structuredClone(data);\n }\n async function confirm(planId,confirmation){\n  const s=active();\n  if(confirmation!=='CONFIRM_IDENTITY_CHANGE')throw error('CONFIRMATION_REQUIRED');\n  if(!preview||preview.id!==planId||preview.deadline<=elapsed())throw error('STALE_PREVIEW');\n  // Consume before sending: double clicks and uncertain responses never auto-repeat a write.\n  preview=null;previewSequence++;\n  return send({action:'commit',payload:{planId,confirm:confirmation}},{authToken:s.token,mutation:true});\n }\n async function logout(){\n  const old=session;clear();if(!old)return {ok:true,serverRevoked:false};\n  // Capture the new epoch so a late logout response cannot invalidate another login.\n  await send({action:'logout',payload:{}},{authToken:old.token,mutation:true});\n  return {ok:true,serverRevoked:true};\n }\n async function watchTeamDay(date,{signal,onEvent=()=>{}}={}){\n  const s=active(),capturedEpoch=epoch,controller=new AbortController();inflight.add(controller);const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)controller.abort();\n  const timeout=setTimeout(abort,125000);let reader;\n  try{\n   const r=await fetchImpl(endpointBase,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+s.token},body:JSON.stringify({action:'team.events',environment,payload:{date}}),signal:controller.signal,redirect:'error',cache:'no-store'});\n   if(!r.ok||!r.headers.get('Content-Type')?.startsWith('text/event-stream')){let data;try{data=await r.json();}catch{}throw error(/^[A-Z][A-Z0-9_]{1,80}$/.test(data?.code||'')?data.code:'TEAM_EVENTS_UNAVAILABLE');}\n   reader=r.body.getReader();let buffer='';const decoder=new TextDecoder();\n   while(!controller.signal.aborted){const {done,value}=await reader.read();if(done)break;if(capturedEpoch!==epoch)throw error('STALE_SESSION');buffer+=decoder.decode(value,{stream:true});if(buffer.length>32768)throw error('TEAM_EVENTS_UNAVAILABLE');let end;\n    while((end=buffer.indexOf('\\n\\n'))>=0){const packet=buffer.slice(0,end);buffer=buffer.slice(end+2);for(const line of packet.split('\\n'))if(line.startsWith('data: ')){const event=JSON.parse(line.slice(6));if(event.type==='error')throw error(event.code||'TEAM_EVENTS_UNAVAILABLE');if(event.environment!==environment||event.date!==date)throw error('ENVIRONMENT_FORBIDDEN');if(['ready','changed'].includes(event.type))onEvent(event);}}\n   }\n  }catch(e){if(!controller.signal.aborted)throw typeof e.code==='string'?e:error('TEAM_EVENTS_UNAVAILABLE');}\n  finally{clearTimeout(timeout);signal?.removeEventListener('abort',abort);inflight.delete(controller);try{await reader?.cancel();}catch{}}\n }\n function leavePresence(){if(!session)return;fetchImpl(endpointBase,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.token},body:JSON.stringify({action:'presence',environment,payload:{action:'leave'}}),keepalive:true,redirect:'error',cache:'no-store'}).catch(()=>{});}\n return Object.freeze({login,logout,refresh,call,plan,confirm,snapshot,forget:clear,leavePresence,watchTeamDay,\n  service:(service,body,{mutation=false}={})=>{if((service==='progress'&&environment!=='stable')||service!=='publisher')throw error('BAD_SERVICE');return send(body,{authToken:active().token,mutation,service});},\n  status:()=>send({action:'public.status'}),\n  branding:()=>send({action:'public.branding'}),\n  cancelPreview:()=>{preview=null;previewSequence++;}});\n}\n","6455e2c21792b42cf1c163c5c5b8262f9b8892106f9bd7086d25f0df4c2182e2"]]
+const uiPin='83f16893d51b85ab3ded8cb907abea074620f9e71fc025fe173ce75e3e5bc03d'
 const sha=b=>createHash('sha256').update(b).digest('hex')
 const owner='jason27252725-cpu',isOwner=x=>x?.id===250059375&&x.login===owner
 const id=x=>String(x??'')
 const valid=x=>/^[1-9][0-9]{0,15}$/.test(x)&&Number.isSafeInteger(Number(x))
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
-function material(start){
- const value={enabled:true,start,end:start+1200000}
- return new Map([...inputs.map(([path,body,hash])=>{must(sha(body)===hash);return [path,body]}),
-  [windowPath,'export const windowSpec=Object.freeze('+JSON.stringify(value)+');\n']])
+
+const root='.github/maintenance/clean-cutover/'
+const filesChanged=[workflow,script,root+'mirror-window-ui.mjs',root+'first.mjs',root+'entry.cjs']
+const original='52589925621', originalHead='a3b39d5068df88abadc38e439664ac9b998a7474'
+const core='v29.53.05-auto.100017', task='sb-only-81-100015-100017-2c45a67c-250468511207'
+const routeHash='2c45a67c5e2774c890577f1a4f934dff6a827d0667e0530499bdd22640d78e7e'
+const releaseTree='09212eeb153026d78ddf6cf3116e9d7b74e3f61b', pointer='site-publishing/current.json'
+const reviewedInventory='6b5653c178154ed934e2124035a12d4586e8a5b33f866ae034cacd9fa5020a28'
+const appPath='.github/workflows/leaves-sandbox-app-check.yml'
+const before='d2b89cc80e2364c1756f30c2cacdd533a541433f'
+const sha40=s=>/^[a-f0-9]{40}$/.test(s)
+const ui=readFileSync(new URL('mirror-window-ui.mjs',import.meta.url),'utf8')
+const checks=map=>[...map].map(([path,b])=>({path,bytes:b.length,sha256:sha(b)})).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0)
+function overlay(start,scan){
+ must(Number.isSafeInteger(start)&&sha(ui)===uiPin)
+ const ttl='export const windowSpec=Object.freeze('+JSON.stringify({enabled:true,start,end:start+1200000})+');\n'
+ const rows=[...inputs,['ui.mjs',ui,uiPin],['window.mjs',ttl,sha(ttl)]]
+ const out=new Map()
+ for(const [path,body,h] of rows){
+   must(sha(body)===h&&!scan(body)&&!/\breleaseDocuments\b|github_pat_[a-zA-Z0-9_]+|-----BEGIN [A-Z ]*PRIVATE KEY-----|LEAVES_SYNTHETIC_BLOCK_|[A-Za-z0-9+/_=-]{1024,}/.test(body))
+   out.set(login+path,Buffer.from(body))
+ }
+ must(out.size===4&&['index.html','identity-client.mjs','ui.mjs','window.mjs'].every(p=>out.has(login+p)))
+ return out
 }
-export function audit(files,start){
- const trusted=material(start)
- must(files.size===5&&trusted.size===5&&paths.every(k=>trusted.has(k)&&files.get(k)===trusted.get(k)))
- return paths.map(k=>[k,sha(files.get(k))])
+// Only material from the exact Git release tree. Never download or use a previous Pages artifact.
+function lockedSource(head,io){
+ const read=io?.blob||blob
+ const get=k=>read(head,k)
+ const checked=(path,oid)=>{const b=get(path);must(gitId('blob',b)===oid);return JSON.parse(b)}
+ const meta=checked(root+'first-case.json','e67eaca0e734b76d14b123ea3e6953690be0b03a')
+ must(meta.job===task&&meta.target.releaseId===core&&meta.target.manifestHash===routeHash&&meta.target.revision===82)
+ const home=get('index.html'),workflowBlob=gitId('blob',get(appPath))
+ must(workflowBlob==='f394fb9ce290208eae03a2a904dcd87e99ef654a'&&gitId('blob',home)===meta.current.previousRootSha)
+ const data=(io?.readRelease||readRelease)(head,core,releaseTree)
+ const scan=(io?.matcher||matcher)()
+ const cases=(run,workflowHead)=>assembleReviewed({head:prior,meta,prior:{environment:'sandbox',...meta.base},data,run,home,workflowBlob,scan,workflowHead})
+ return {cases,scan,get}
 }
-export function archive(files,start){
- audit(files,start)
- const dir=mkdtempSync(join(tmpdir(),'leaves-window-')),tar=join(dir,'artifact.tar')
- const site=join(dir,'site')
- mkdirSync(site,{mode:0o755});mkdirSync(join(site,login),{mode:0o755})
- for(const k of paths)writeFileSync(join(site,k),files.get(k),{flag:'wx',mode:0o644})
- const opts={cwd:dir,stdio:'pipe',env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot}}
- // Archive just the five audited files from a private staging root, including both directories.
+export function assemble(source,{operation,run,start,control}){
+ must(['add','retire'].includes(operation)&&valid(run)&&+run>+original&&sha40(control)&&control!==originalHead)
+ const {handle,scope,fingerprint}=source.cases(run,control)
+ must(cutoverFingerprint(scope)===fingerprint&&scope.run===run&&scope.job===task&&scope.attempt===1&&scope.sourceSha===prior&&scope.workflowSha===control)
+ const base=copyReviewedFiles(handle)
+ must(base.size===187&&sha(JSON.stringify(checks(base)))===reviewedInventory)
+ const out=new Map(base)
+ if(operation==='add')for(const [k,b] of overlay(start,source.scan)){must(!out.has(k));out.set(k,b)}
+ const rows=checks(out)
+ const audit=files=>{
+   must(files.size===(operation==='add'?191:187)&&JSON.stringify(checks(files))===JSON.stringify(rows))
+   must([...base].every(([p,b])=>files.get(p)?.equals(b)))
+ }
+ audit(out)
+ return {out,rows,audit,base,scope,fingerprint}
+}
+function archive(files,audit,dir){
+ audit(files)
+ const tar=join(dir,'artifact.tar'),site=join(dir,'site')
+ mkdirSync(site,{mode:0o755})
+ const expected=new Set(['./'])
+ for(const [k,b] of files){
+  must(/^[a-zA-Z0-9_./-]+$/.test(k)&&!k.split('/').some(x=>!x||x==='.'||x==='..'))
+  const file=join(site,k),parts=k.split('/')
+  for(let i=1;i<parts.length;i++)expected.add('./'+parts.slice(0,i).join('/')+'/')
+  mkdirSync(dirname(file),{recursive:true,mode:0o755})
+  writeFileSync(file,b,{flag:'wx',mode:0o644})
+  expected.add('./'+k)
+ }
+ const opts={cwd:dir,stdio:'pipe',maxBuffer:12582912,env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot}}
  execFileSync('tar',['-cf',tar,'-C',site,'.'],opts)
- const want=['./','./'+login,...paths.map(k=>'./'+k)].sort()
- const got=execFileSync('tar',['-tf',tar],opts).toString().trim().split(/\r?\n/).sort()
- must(got.length===want.length&&got.every((x,i)=>x===want[i]))
- for(const k of paths)must(execFileSync('tar',['-xOf',tar,'./'+k],opts).equals(Buffer.from(files.get(k))))
+ const names=execFileSync('tar',['-tf',tar],opts).toString().trim().split(/\r?\n/)
+ must(names.every(n=>expected.delete(n))&&expected.size===0)
+ const all=execFileSync('tar',['-xOf',tar],opts)
+ let at=0
+ for(const k of names.filter(x=>!x.endsWith('/'))){
+   const body=files.get(k.slice(2))
+   must(body?.equals(all.subarray(at,at+body.length)))
+   at+=body.length
+ }
+ must(at===all.length)
  return tar
 }
-async function upload(name,files,start){
- const tar=archive(files,start)
- try{return await uploadTar(name,tar)}finally{rmSync(dirname(tar),{recursive:true,force:true})}
+async function upload(name,files,audit){
+ const dir=mkdtempSync(join(tmpdir(),'leaves-window-'))
+ try{return await uploadTar(name,archive(files,audit,dir))}finally{rmSync(dir,{recursive:true,force:true})}
+}
+function checkRun(w,run,head,path,flow){
+ must(String(w.id)===run&&w.run_attempt===1&&w.head_sha===head&&w.path===path&&w.head_branch==='main'&&
+      w.workflow_id===flow&&w.event==='workflow_dispatch'&&isOwner(w.actor)&&isOwner(w.triggering_actor)&&
+      [w.repository,w.head_repository].every(x=>x?.id===1439891608&&x.full_name===repo))
+}
+function approval(rows){
+ const a=rows[0]
+ must(rows.length===1&&isOwner(a.user)&&a.state==='approved'&&a.environments.length===1&&a.environments[0].id===31826241560&&a.environments[0].name===environment)
+}
+async function publicCheck(files,send,run,retired,full){
+ const options={method:'GET',redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(12000)}
+ const probe=async()=>{
+  const nonce=crypto.randomUUID()
+  const r=await send('https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-site-router?sandbox_entry='+nonce,options)
+  must(r.status===200&&r.headers.get('x-leaves-request')===nonce&&/\bno-store\b/i.test(r.headers.get('cache-control')||''))
+  const result=await r.json()
+  must(Object.keys(result).sort().join()==='manifestHash,releaseId'&&result.releaseId===core&&result.manifestHash===routeHash)
+ }
+ await probe()
+ // .nojekyll is an archive marker, not an address. Verify the homepage at its usual URL as well.
+ const paths=[...files.keys()].filter(k=>k!=='.nojekyll'&&(full||k==='index.html'||k===pointer||k.startsWith(login)||k.endsWith('/site-manifest.json')||k.endsWith('/candidates/core/index.html')))
+ paths.push('')
+ if(retired)paths.push(...['index.html','identity-client.mjs','ui.mjs','window.mjs'].map(k=>login+k))
+ for(let i=0;i<paths.length;i+=6)await Promise.all(paths.slice(i,i+6).map(async k=>{
+   const r=await send(origin+k+'?window='+run,options)
+   if(retired&&k.startsWith(login)){must(r.status===404);return}
+   must(r.status===200&&files.get(k||'index.html').equals(Buffer.from(await r.arrayBuffer())))
+ }))
+ await probe()
 }
 export async function run(mode,e,ports={}){
  const {send=fetch,now=Date.now,deliver=upload,identity=()=>issue(null,e,send),pause=wait,log=console.log}=ports
@@ -54,17 +144,78 @@ export async function run(mode,e,ports={}){
   e.GITHUB_REF===ref&&e.GITHUB_REF_TYPE==='branch'&&e.GITHUB_WORKFLOW_REF===repo+'/'+workflow+'@'+ref&&
   e.GITHUB_WORKFLOW_SHA===head&&e.WINDOW_HEAD===head&&/^[a-f0-9]{40}$/.test(head)&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&
   e.GITHUB_ACTOR===owner&&e.GITHUB_TRIGGERING_ACTOR===owner&&e.GITHUB_ACTOR_ID==='250059375'&&valid(run)&&e.GITHUB_RUN_ATTEMPT==='1')
- const checkedFiles=new Map([[script,gitId('blob',readFileSync(new URL(import.meta.url)))]])
+
+ const operation=e.WINDOW_OPERATION
+ must(['add','retire'].includes(operation)&&valid(run)&&+run>+original)
  const get=p=>getJson(api+p,e,send),path='actions/runs/'+run
  const [r,c]=await Promise.all([get(path),get('commits/'+head)])
- must(id(r.id)===run&&r.run_attempt===1&&r.head_sha===head&&r.path===workflow&&r.head_branch==='main'&&
-  r.repository?.id===1439891608&&r.head_repository?.id===1439891608&&r.event==='workflow_dispatch'&&r.status==='in_progress'&&
-  r.workflow_id===472244456&&Number(run)>52582503679&&isOwner(r.actor)&&isOwner(r.triggering_actor)&&c.sha===head&&c.parents.length===1&&c.parents[0].sha==='b931eebca1fefd2cc946cd15dcce434773c97a88'&&
-  c.files.length===checkedFiles.size&&new Set(c.files.map(x=>x.filename)).size===checkedFiles.size&&
-  c.files.every(x=>x.status==='modified'&&checkedFiles.has(x.filename)&&x.sha===checkedFiles.get(x.filename)))
+ checkRun(r,run,head,workflow,472244456)
+ must(r.status==='in_progress'&&r.display_title==='53 '+operation+' | '+head+' | attempt 1'&&c.sha===head&&c.parents?.length===1)
+ const adding=operation==='add',control=adding?head:c.parents[0].sha
+ must(sha40(control)&&control!==originalHead)
+ const source=lockedSource(head,ports.io)
+ const install=adding?c:await get('commits/'+control)
+ must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha===originalHead&&
+  install.files.length===filesChanged.length&&new Set(install.files.map(x=>x.filename)).size===filesChanged.length&&
+  install.files.every(x=>filesChanged.includes(x.filename)&&x.status===(x.filename===root+'mirror-window-ui.mjs'?'added':'modified')&&
+    x.sha===gitId('blob',source.get(x.filename))))
  const start=Date.parse(r.created_at),end=start+1200000
  const fresh=()=>{const t=now();must(t>=start&&t<end)}
- // Single-use handoff. Nothing from the previous dispatch authorizes this one.
+ fresh()
+ const built=assemble(source,{operation,run,start,control})
+ const {out:files,rows,audit}=built
+ const installed=source.get(pointer)
+ const fetchRuns=async(flow,ref)=>{
+   const list=await get('actions/workflows/'+flow+'/runs?event=workflow_dispatch&head_sha='+ref+'&per_page=2')
+   must(list.total_count===1&&list.workflow_runs.length===1)
+   return list.workflow_runs[0]
+ }
+ const priorPath='actions/runs/'+original
+ const prev=await get(priorPath)
+ checkRun(prev,original,originalHead,appPath,464896450)
+ must(prev.status==='completed'&&prev.conclusion==='failure')
+ const job53=await get(priorPath+'/attempts/1/jobs')
+ const selected=job53.jobs.filter(j=>j.name==='protected-cutover')
+ must(job53.total_count===job53.jobs.length&&selected.length===1&&selected[0].id===162728923362&&
+   selected[0].run_id===+original&&selected[0].run_attempt===1&&selected[0].head_sha===originalHead&&
+   selected[0].conclusion==='failure'&&selected[0].steps.some(s=>s.number===4&&s.conclusion==='success'&&s.name==='Verify exact protected case before any upload or deployment')&&
+   selected[0].steps.some(s=>s.number===5&&s.conclusion==='failure'&&s.name==='Complete the approved sandbox mirror and revoke the App grants'))
+ let expectedGuard=guard, priorFiles=built.base
+ if(adding){
+   must(gitId('blob',installed)===before)
+   const old=(await get(priorPath+'/artifacts?name=leaves-cutover-'+original+'-1'))
+   const a=old.artifacts[0]
+   must(old.total_count===1&&old.artifacts.length===1&&a.id===18174207844&&a.workflow_run?.id===+original&&
+    a.workflow_run.head_sha===originalHead&&a.expired===false&&Date.parse(a.expires_at)>end&&
+    a.digest==='sha256:9cb10fab7f1c373d1a70a42427e4bb662e4141c90d7c43b8bc660f3e00ce4b95')
+ }else{
+   must(head!==control&&c.files.length===1&&c.files[0].filename===pointer&&c.files[0].status==='modified'&&
+    c.files[0].sha===gitId('blob',installed)&&installed.equals(files.get(pointer)))
+   const [open,done]=await Promise.all([fetchRuns(472244456,control),fetchRuns(464896450,control)])
+   checkRun(open,String(open.id),control,workflow,472244456)
+   checkRun(done,String(done.id),control,appPath,464896450)
+   must(+original<open.id&&open.id<done.id&&done.id<+run&&Date.parse(open.updated_at)<=Date.parse(done.created_at)&&Date.parse(done.updated_at)<=start)
+   must(open.display_title==='53 add | '+control+' | attempt 1')
+   for(const x of [open,done]){
+    must(x.status==='completed'&&x.conclusion==='success')
+    approval(await get('actions/runs/'+x.id+'/approvals'))
+   }
+   const sync=source.cases(String(done.id),control),nonce=sync.fingerprint.slice(0,32)
+   must(done.display_title==='Sandbox | first-clean-cutover | '+sync.dispatch&&c.commit.message===task+' activate '+nonce)
+   const jobs=await get('actions/runs/'+done.id+'/attempts/1/jobs'),list=jobs.jobs.filter(j=>j.name==='protected-cutover')
+   must(jobs.total_count===jobs.jobs.length&&list.length===1&&list[0].head_sha===control&&list[0].run_id===done.id&&list[0].run_attempt===1&&
+    list[0].conclusion==='success'&&list[0].steps.some(s=>s.number===5&&s.conclusion==='success'&&s.name==='Complete the approved sandbox mirror and revoke the App grants'))
+   expectedGuard=(await get('git/ref/heads/leaves-sandbox-guard-v1')).object.sha
+   must(sha40(expectedGuard)&&expectedGuard!==guard)
+   const g=await get('git/commits/'+expectedGuard)
+   must(g.sha===expectedGuard&&g.tree.sha==='e05a5041fabc679616e24b4a1a33e27eea0bc78b'&&g.parents.length===2&&
+        g.parents[0].sha===guard&&g.parents[1].sha===head&&g.message.startsWith('SB37 ['))
+   const mark=JSON.parse(g.message.slice(5))
+   must(mark.length===6&&mark[0]==='activate'&&mark[1]===prior&&mark[2]===head&&new Date(mark[3]).toISOString()===mark[3]&&
+     mark[4]===nonce&&/^[a-f0-9]{64}$/.test(mark[5]))
+   // Verify the overlay already served. The original deadline here is evidence only.
+   priorFiles=new Map([...files,...overlay(Date.parse(open.created_at),source.scan)])
+ }
  async function readCancelled50(get,before) {
  const repo='jason27252725-cpu/leaves-identity-sandbox', id=52564001910, base='actions/runs/'+id
  const [run,jobs,approvals,artifacts]=await Promise.all(['','/attempts/1/jobs','/approvals','/artifacts'].map(s=>get(base+s)))
@@ -194,29 +345,31 @@ export async function run(mode,e,ports={}){
     jobs.total_count===jobs.jobs.length&&stopped.length===1&&stopped[0].run_id===closed&&stopped[0].run_attempt===1&&stopped[0].head_sha===prior&&
     ['skipped','cancelled'].includes(stopped[0].conclusion)&&!stopped[0].steps?.length)
  }
+
  const stable=async()=>{
   fresh()
-  await checkPrevious()
-  fresh()
-  const [m,g,list]=await Promise.all([get('git/ref/heads/main'),get('git/ref/heads/leaves-sandbox-guard-v1'),
-   get('actions/workflows/'+r.workflow_id+'/runs?event=workflow_dispatch&head_sha='+head+'&per_page=2')])
-  must(m.object?.sha===head&&g.object?.sha===guard&&list.total_count===1&&list.workflow_runs.length===1&&id(list.workflow_runs[0].id)===run&&list.workflow_runs[0].run_attempt===1)
+  const [m,g,list]=await Promise.all([get('git/ref/heads/main'),get('git/ref/heads/leaves-sandbox-guard-v1'),fetchRuns(472244456,head)])
+  must(m.object?.sha===head&&g.object?.sha===expectedGuard&&String(list.id)===run&&list.run_attempt===1)
   fresh()
  }
+ await checkPrevious()
  await stable()
- const files=material(start),rows=audit(files,start)
- const digest=sha(JSON.stringify([repo,environment,head,run,1,start,end,rows]))
- if(mode==='review'){for(const [k,h] of rows)log(k+' '+h);return {digest,end}}
+ await publicCheck(priorFiles,send,run,adding,false)
+ fresh()
+ const digest=sha(JSON.stringify([repo,environment,operation,control,head,expectedGuard,run,1,start,end,rows]))
+ if(mode==='review'){
+  log('review '+operation+' '+rows.length+' '+sha(JSON.stringify(rows)))
+  return {digest,end}
+ }
  must(e.WINDOW_DIGEST===digest)
- const approvals=await get(path+'/approvals')
- const a=approvals[0]
- must(approvals.length===1&&isOwner(a.user)&&a.state==='approved'&&a.environments.length===1&&a.environments[0].id===31826241560&&a.environments[0].name===environment)
+ approval(await get(path+'/approvals'))
  const name='leaves-window-'+run+'-1'
  const existing=await get(path+'/artifacts')
  must(existing.total_count===0&&existing.artifacts.length===0)
  await stable()
- audit(files,start)
- const found=await deliver(name,files,start)
+ audit(files)
+ const found=await deliver(name,files,audit)
+ must(Number(found.id)>18174207844&&found.archiveDigest!=='9cb10fab7f1c373d1a70a42427e4bb662e4141c90d7c43b8bc660f3e00ce4b95')
  must(valid(found.id)&&/^[a-f0-9]{64}$/.test(found.archiveDigest))
  log('window artifact '+found.id+' '+found.archiveDigest)
  // One upload only. Poll only an explicit empty listing for that exact run and name.
@@ -267,14 +420,8 @@ export async function run(mode,e,ports={}){
    log('window diagnostic '+(categories.find(([,re])=>re.test(reason))?.[0]??'unspecified'))
   }
   if(status.status==='succeed'){
-   let seq=0
-   for(const [k,h] of rows){
-    log('window public file '+(++seq))
-    const response=await send(origin+k+'?window='+run,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(9000)})
-    log('window public HTTP '+response.status)
-    must(response.status===200&&sha(Buffer.from(await response.arrayBuffer()))===h)
-   }
-   log('window five hashes matched, checking original run')
+   await publicCheck(files,send,run,!adding,true)
+   log('verified public release '+operation+' '+rows.length+' (archive marker checked in archive)')
    await stable()
    return {digest,end,artifact:found.id,deployment:dep}
   }

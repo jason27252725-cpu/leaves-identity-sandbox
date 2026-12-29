@@ -1,7 +1,6 @@
-import {repo,environment,must,api,getJson,verifyArchive,deliverArchive,waitPublic,atHead,readRelease,gitId,issue,matcher,blob,buildSnapshot} from './delivery.mjs';
+import {repo,environment,must,api,getJson,checkBytes,atHead,readRelease,gitId,issue,matcher,blob,buildSnapshot} from './delivery.mjs';
 import {sha,manifest} from './pages-reviewed-artifact.mjs';
 import {cutoverFingerprint,dispatchDigest} from './scope.mjs';
-import {runProtectedPages} from './first-clean-cutover-pages-job.mjs';
 import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 const audience='https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-website-publisher/sandbox-core';
@@ -28,68 +27,119 @@ export function readReviewedCutover(env){
  atHead(env);
  const head='a0d21116b16aafd235d30b61fdfbe98dfb1ad2c2',meta=JSON.parse(blob(env.GITHUB_SHA,'.github/maintenance/clean-cutover/first-case.json'));
  must(/^[1-9][0-9]{1,19}$/.test(meta.prepare)&&meta.prepare!==env.GITHUB_RUN_ID,"ORIGINAL_RUN");
- const reviewed=assembleReviewed({head,workflowHead:env.GITHUB_SHA,meta,prior:JSON.parse(blob(env.GITHUB_SHA,'site-publishing/current.json')),data:readRelease(env.GITHUB_SHA,meta.target.releaseId),
+ const reviewed=assembleReviewed({head,workflowHead:env.GITHUB_SHA,meta,prior:JSON.parse(blob(env.GITHUB_SHA,'site-publishing/current.json')),data:readRelease(env.GITHUB_SHA,meta.target.releaseId,'09212eeb153026d78ddf6cf3116e9d7b74e3f61b'),
    run:env.GITHUB_RUN_ID,home:blob(env.GITHUB_SHA,'index.html'),workflowBlob:gitId('blob',blob(env.GITHUB_SHA,file)),scan:matcher()});
  must(env.LEAVES_CUTOVER_JOB===meta.job&&reviewed.dispatch===env.LEAVES_CUTOVER_BINDING,'PROPOSAL_CHANGED');
- return reviewed;
+ matchOriginal(reviewed);return reviewed;
 }
-export async function openFirstCutoverPorts({scope,handle,fingerprint},env,io={}){
- const {send=fetch,getIdentity=aud=>issue(aud,env,send),upload=deliverArchive,delay}=io;
+// A new, protected execution can finish only the already-published #53 mirror.
+// The old run and archive establish provenance; neither authorizes a new write.
+const original=Object.freeze({
+ run:'52589925621',job:162728923362,workflow:'a3b39d5068df88abadc38e439664ac9b998a7474',
+ guard:'e2a19521feac3870cabeed258fdf0eb5d9394d76',workflowBlob:'f394fb9ce290208eae03a2a904dcd87e99ef654a',
+ fingerprint:'9373d49a1126447a9a267a4db35ef1f6705e26ae88e75e392a06a1fa9af2464d',
+ output:'5bf9df3c28e61df2703d3e85a0c0776034e724397f774eed62528588802fb62e',
+ archive:'9cb10fab7f1c373d1a70a42427e4bb662e4141c90d7c43b8bc660f3e00ce4b95',
+ artifact:'18174207844',deployment:'a3b39d5068df88abadc38e439664ac9b998a7474',
+ inventory:'6b5653c178154ed934e2124035a12d4586e8a5b33f866ae034cacd9fa5020a28'
+});
+function matchOriginal({scope:s,handle,fingerprint}){
+ const o=original;
+ must(s.attempt===1&&Number.isSafeInteger(+s.run)&&+s.run>+o.run&&s.workflowSha!==o.workflow&&
+   s.workflowBlob===o.workflowBlob&&cutoverFingerprint(s)===fingerprint&&fingerprint!==o.fingerprint&&
+   s.output===handle.digest&&s.output!==o.output,'FRESH_MIRROR');
+ const item=handle.summary();
+ must(item.repository===repo&&item.kind==='cutover'&&item.run===s.run&&item.job===s.job&&item.attempt===1&&
+   item.sourceSha===s.sourceSha&&item.manifestHash===s.target.manifestHash&&item.version===s.target.releaseId&&
+   item.files.length===187&&sha(JSON.stringify(item.files))===o.inventory&&sha(JSON.stringify(item))===s.output,'FILE_SCOPE');
+ // The canonical output digests bind each run, including the embedded archive audit.
+ // Verify the entire #53 serialization with the very same 187 bytes and audit metadata.
+ must(sha(JSON.stringify({...item,run:o.run}))===o.output,'ORIGINAL_OUTPUT');
+ const previous={...s,workflowSha:o.workflow,run:o.run,output:o.output};
+ must(cutoverFingerprint(previous)===o.fingerprint,'ORIGINAL_SCOPE');
+ return previous;
+}
+function requireJournal(value,fingerprint){
+ const {pages:p,journal:j,finish:f}=value||{}, o=original;
+ must(j?.fingerprint===o.fingerprint&&j.phase==='router-intent'&&j.deploymentId===o.deployment&&
+  j.artifact?.id===o.artifact&&j.artifact.archiveDigest===o.archive&&p?.state==='succeeded'&&
+  p.fingerprint===o.fingerprint&&p.artifactId===o.artifact&&p.archiveDigest===o.archive&&p.deploymentId===o.deployment&&
+  f?.fingerprint===fingerprint&&f.phase==='router-intent','ORIGINAL_RECEIPT');
+}
+async function checkProvenance(get,previous,scope){
+ const o=original,base='actions/runs/'+o.run;
+ const [r,jobs,list,commit]=await Promise.all([get(base),get(base+'/attempts/1/jobs'),
+  get(base+'/artifacts?name=leaves-cutover-'+o.run+'-1'),get('git/commits/'+scope.workflowSha)]);
+ must(commit.sha===scope.workflowSha&&commit.parents?.length===1&&commit.parents[0].sha===o.workflow,'CONTROL_PARENT');
+ must(String(r.id)===o.run&&r.run_attempt===1&&r.status==='completed'&&r.conclusion==='failure'&&
+  r.repository?.full_name===repo&&r.head_branch==='main'&&r.event==='workflow_dispatch'&&r.path===file&&
+  r.head_sha===o.workflow&&r.display_title==='Sandbox | first-clean-cutover | '+dispatchDigest(previous),'ORIGINAL_RUN');
+ const matches=jobs.jobs.filter(x=>x.name==='protected-cutover'),job=matches[0];
+ must(jobs.total_count===jobs.jobs.length&&matches.length===1&&job.id===o.job&&String(job.run_id)===o.run&&
+  job.run_attempt===1&&job.head_sha===o.workflow&&job.status==='completed'&&job.conclusion==='failure'&&
+  job.steps.every(x=>x.status==='completed'),'ORIGINAL_JOB');
+ for(const [number,name,result] of [[4,'Verify exact protected case before any upload or deployment','success'],
+  [5,'Complete the approved sandbox mirror and revoke the App grants','failure']]){
+  const rows=job.steps.filter(x=>x.number===number||x.name===name);
+  must(rows.length===1&&rows[0].number===number&&rows[0].name===name&&rows[0].conclusion===result,'ORIGINAL_STEPS');
+ }
+ const a=list.artifacts[0];
+ must(list.total_count===1&&list.artifacts.length===1&&a.id===Number(o.artifact)&&a.expired===false&&
+   Date.parse(a.expires_at)>Date.now()&&a.name==='leaves-cutover-'+o.run+'-1'&&a.digest==='sha256:'+o.archive&&
+   a.workflow_run?.id===Number(o.run)&&a.workflow_run.head_sha===o.workflow,'ORIGINAL_ARCHIVE');
+ // Only the saved Pages ID from the original private receipt is allowed.
+ const deployment=await get('pages/deployments/'+o.deployment);
+ must(deployment.status==='succeed','ORIGINAL_PAGES');
+ return Date.parse(a.expires_at);
+}
+export async function openFirstCutoverPorts(review,env,io={}){
+ const {scope,handle,fingerprint}=review,previous=matchOriginal(review);
+ const {send=fetch,getIdentity=aud=>issue(aud,env,send)}=io;
  const {job,run}=scope;
- must(env.GITHUB_JOB==='protected-cutover'&&env.GITHUB_RUN_ATTEMPT==='1'&&env.GITHUB_RUN_ID===run&&env.GITHUB_SHA===scope.workflowSha&&
-  scope.sourceSha==='a0d21116b16aafd235d30b61fdfbe98dfb1ad2c2'&&scope.workflowSha!==scope.sourceSha&&dispatchDigest(scope)===env.LEAVES_CUTOVER_BINDING&&env.LEAVES_CUTOVER_JOB===job&&cutoverFingerprint(scope)===fingerprint&&scope.output===handle.digest);
- const request=async(action,more={})=>{
+ must(env.GITHUB_JOB==='protected-cutover'&&env.GITHUB_RUN_ATTEMPT==='1'&&env.GITHUB_RUN_ID===run&&
+  env.GITHUB_SHA===scope.workflowSha&&env.CHECKED_FINGERPRINT===fingerprint&&
+  dispatchDigest(scope)===env.LEAVES_CUTOVER_BINDING&&env.LEAVES_CUTOVER_JOB===job,'NEW_RUN');
+ const read=async action=>{
+  must(action==='cutover-case-read'||action==='cutover-journal-step');
   const identity=await getIdentity(audience);must(typeof identity==='string'&&identity.length>0);
+  const body={job,fingerprint,action,...action==='cutover-journal-step'?{step:'read'}:{}};
   const resp=await send(audience,{method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),
-    headers:{Authorization:'Bearer '+identity,'Content-Type':'application/json'},body:JSON.stringify({job,fingerprint,action,...more})});
+    headers:{Authorization:'Bearer '+identity,'Content-Type':'application/json'},body:JSON.stringify(body)});
   must(resp.status===200,'READ_ORIGINAL');const response=await resp.json();must(response.ok===true,'READ_ORIGINAL');return response;
  };
- const granted=async()=>{
-  const grant=await request('cutover-case-read');
-  must(grant.fingerprint===fingerprint&&cutoverFingerprint(grant.scope)===fingerprint&&Number.isSafeInteger(grant.until)&&Date.now()<grant.until,'APPROVAL');
- };
  const get=part=>getJson(api+part,env,send);
- const stable=async()=>{await granted();must((await get('git/ref/heads/main')).object?.sha===scope.workflowSha,'SHIFT')};
- const journal=async(step,fields={})=>(await request('cutover-journal-step',{step,...fields})).result;
+ const stable=async()=>{
+  const grant=await read('cutover-case-read');
+  must(grant.fingerprint===fingerprint&&cutoverFingerprint(grant.scope)===fingerprint&&
+   Number.isSafeInteger(grant.until)&&Date.now()<grant.until,'APPROVAL');
+  requireJournal((await read('cutover-journal-step')).result,fingerprint);
+  const [main,guard]=await Promise.all([get('git/ref/heads/main'),get('git/ref/heads/leaves-sandbox-guard-v1')]);
+  must(main.ref==='refs/heads/main'&&main.object?.type==='commit'&&main.object.sha===scope.workflowSha&&
+   guard.ref==='refs/heads/leaves-sandbox-guard-v1'&&guard.object?.type==='commit'&&guard.object.sha===original.guard&&
+   Date.now()<grant.until,'SHIFT');
+ };
  await stable();
- const name='leaves-cutover-'+run+'-1';
- let row=(await journal('read')).journal;
- if(!row){
-  const absent=await get('actions/runs/'+run+'/artifacts?name='+name);
-  must(absent.total_count===0&&absent.artifacts?.length===0,'READ_ORIGINAL');
-  const claim=await journal('upload-intent',{epoch:0});
-  must(claim?.journal?.epoch===1&&claim.journal.phase==='upload-intent'&&claim.journal.fingerprint===fingerprint);
-  await stable();
-  const found=await upload(handle,name);
-  await verifyArchive(name,found,env,get);
-  row=(await journal('artifact-known',{epoch:1,artifactId:found.id,archiveDigest:found.archiveDigest})).journal;
- }
- must(row?.fingerprint===fingerprint&&row.artifact,'READ_ORIGINAL');
- await verifyArchive(name,row.artifact,env,get);
- if(row.phase==='artifact-known')row=(await journal('deploy-intent',{epoch:2})).journal;
- if(row.phase==='deploy-intent'){
-  await stable();
-  const result=await runProtectedPages({scope,artifact:row.artifact,env:{...env,LEAVES_CUTOVER_BINDING:fingerprint},getPagesIdentity:()=>getIdentity(),
-   send,delay,pollCount:36,report:async({action,artifactId,archiveDigest,deploymentId})=>{
-    const r=await journal(action,{epoch:3,artifactId,archiveDigest,...deploymentId?{deploymentId}:{}});
-    return {...r.pages,mayCreate:r.claimed===true,until:r.until};
-   }});
-  must(result.state==='RECORDED','READ_ORIGINAL');
-  await waitPublic(handle,send,true,delay);
-  await stable();
-  row=(await journal('pages-ready',{epoch:3,deploymentId:result.deploymentId})).journal;
- }
- const proof=await journal('read');
- must(row.phase==='pages-ready'&&proof.journal.phase==='pages-ready'&&proof.pages.state==='succeeded'&&
-  proof.journal.fingerprint===fingerprint&&proof.pages.deploymentId===row.deploymentId&&proof.pages.artifactId===row.artifact.id);
- return {state:'WAIT_OWNER_ROUTER',deploymentId:row.deploymentId};
+ const expires=await checkProvenance(get,previous,scope);
+ await checkBytes(handle,send,true);
+ await stable();
+ must(Date.now()<expires,'ORIGINAL_ARCHIVE');
+ return {state:'VERIFIED_MIRROR_ONLY'};
+}
+export function reviewSummary(review){
+ matchOriginal(review);
+ const s=review.scope;
+ return ['## Sandbox Git mirror only','Recover the five pending Git steps and verify the private receipt.',
+  'No Pages upload, Pages deployment, candidate rebuild, or Router switch in this job.',
+  'Original publication #53 / '+original.run+' / attempt 1','Original artifact '+original.artifact,
+  'Unchanged inventory (187 files) '+original.inventory,'Ticket '+s.job,'Fresh approval '+s.run+' / attempt 1',
+  'Control commit '+s.workflowSha,'Candidate '+s.sourceSha,'Reviewed output '+s.output,'Approval fingerprint '+review.fingerprint,''].join('\n\n');
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  try{
   const env=process.env,reviewed=readReviewedCutover(env);
   if(process.argv[2]==='preflight'&&env.GITHUB_JOB==='cutover-preflight'){
     appendFileSync(env.GITHUB_OUTPUT,'ready=true\nfingerprint='+reviewed.fingerprint+'\n');
-    appendFileSync(env.GITHUB_STEP_SUMMARY,'Sandbox review · '+reviewed.scope.job+' · '+reviewed.scope.run+' / 1\n\nCommit '+reviewed.scope.sourceSha+'\n\nOutput '+reviewed.scope.output+'\n\nOwner review '+reviewed.fingerprint+'\n');
+    appendFileSync(env.GITHUB_STEP_SUMMARY,reviewSummary(reviewed));
   }else{
     must(process.argv[2]==='protected'&&reviewed.fingerprint===env.CHECKED_FINGERPRINT);
     const r=await openFirstCutoverPorts(reviewed,env);

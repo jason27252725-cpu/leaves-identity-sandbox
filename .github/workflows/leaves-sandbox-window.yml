@@ -1,5 +1,5 @@
 name: LEAVES sandbox maintenance window
-run-name: "Window only | ${{ github.sha }} | attempt ${{ github.run_attempt }}"
+run-name: "53 ${{ inputs.operation }} | ${{ github.sha }} | attempt ${{ github.run_attempt }}"
 'on':
   workflow_dispatch:
     inputs:
@@ -7,11 +7,19 @@ run-name: "Window only | ${{ github.sha }} | attempt ${{ github.run_attempt }}"
         description: 'Exact reviewed maintenance commit on main (40 lowercase hex)'
         required: true
         type: string
+      operation:
+        type: choice
+        description: 'Review only this temporary overlay on the unchanged verified release'
+        required: true
+        options:
+          - add
+          - retire
 permissions: {}
 concurrency:
   group: leaves-sandbox-preflight-only
   cancel-in-progress: false
 env:
+  WINDOW_OPERATION: ${{ inputs.operation }}
   WINDOW_HEAD: ${{ inputs.head }}
 jobs:
   review:
@@ -27,7 +35,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: .github/maintenance/clean-cutover
           persist-credentials: false
       - id: check
         env:
@@ -49,11 +56,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: .github/maintenance/clean-cutover
           persist-credentials: false
       - working-directory: .github/maintenance/clean-cutover
         run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
-      - name: Deliver only the five reviewed maintenance files
+      - name: Deliver checked original login with or without the four review files
         env:
           GITHUB_TOKEN: ${{ github.token }}
           WINDOW_DIGEST: ${{ needs.review.outputs.digest }}
