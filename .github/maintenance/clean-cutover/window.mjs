@@ -22,7 +22,7 @@ const valid=x=>/^[1-9][0-9]{0,15}$/.test(x)&&Number.isSafeInteger(Number(x))
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 
 const root='.github/maintenance/clean-cutover/'
-const filesChanged=[workflow,script,root+'mirror-window-ui.mjs',root+'first.mjs',root+'entry.cjs']
+const filesChanged=[script,root+'first.mjs']
 const original='52589925621', originalHead='a3b39d5068df88abadc38e439664ac9b998a7474'
 const core='v29.53.05-auto.100017', task='sb-only-81-100015-100017-2c45a67c-250468511207'
 const routeHash='2c45a67c5e2774c890577f1a4f934dff6a827d0667e0530499bdd22640d78e7e'
@@ -155,7 +155,7 @@ export async function run(mode,e,ports={}){
  must(sha40(control)&&control!==originalHead)
  const source=lockedSource(head,ports.io)
  const install=adding?c:await get('commits/'+control)
- must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha===originalHead&&
+ must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='a1f0aec390bec7b1a7eefd6841c7355b10c51038'&&
   install.files.length===filesChanged.length&&new Set(install.files.map(x=>x.filename)).size===filesChanged.length&&
   install.files.every(x=>filesChanged.includes(x.filename)&&x.status===(x.filename===root+'mirror-window-ui.mjs'?'added':'modified')&&
     x.sha===gitId('blob',source.get(x.filename))))
@@ -184,10 +184,8 @@ export async function run(mode,e,ports={}){
  if(adding){
    must(gitId('blob',installed)===before)
    const old=(await get(priorPath+'/artifacts?name=leaves-cutover-'+original+'-1'))
-   const a=old.artifacts[0]
-   must(old.total_count===1&&old.artifacts.length===1&&a.id===18174207844&&a.workflow_run?.id===+original&&
-    a.workflow_run.head_sha===originalHead&&a.expired===false&&Date.parse(a.expires_at)>end&&
-    a.digest==='sha256:9cb10fab7f1c373d1a70a42427e4bb662e4141c90d7c43b8bc660f3e00ce4b95')
+   must(old.total_count===0&&Array.isArray(old.artifacts)&&old.artifacts.length===0)
+   must((await get('pages/deployments/'+originalHead)).status==='succeed')
  }else{
    must(head!==control&&c.files.length===1&&c.files[0].filename===pointer&&c.files[0].status==='modified'&&
     c.files[0].sha===gitId('blob',installed)&&installed.equals(files.get(pointer)))

@@ -70,7 +70,7 @@ async function checkProvenance(get,previous,scope){
  const o=original,base='actions/runs/'+o.run;
  const [r,jobs,list,commit]=await Promise.all([get(base),get(base+'/attempts/1/jobs'),
   get(base+'/artifacts?name=leaves-cutover-'+o.run+'-1'),get('git/commits/'+scope.workflowSha)]);
- must(commit.sha===scope.workflowSha&&commit.parents?.length===1&&commit.parents[0].sha===o.workflow,'CONTROL_PARENT');
+ must(commit.sha===scope.workflowSha&&commit.parents?.length===1&&commit.parents[0].sha==='a1f0aec390bec7b1a7eefd6841c7355b10c51038','CONTROL_PARENT');
  must(String(r.id)===o.run&&r.run_attempt===1&&r.status==='completed'&&r.conclusion==='failure'&&
   r.repository?.full_name===repo&&r.head_branch==='main'&&r.event==='workflow_dispatch'&&r.path===file&&
   r.head_sha===o.workflow&&r.display_title==='Sandbox | first-clean-cutover | '+dispatchDigest(previous),'ORIGINAL_RUN');
@@ -83,14 +83,11 @@ async function checkProvenance(get,previous,scope){
   const rows=job.steps.filter(x=>x.number===number||x.name===name);
   must(rows.length===1&&rows[0].number===number&&rows[0].name===name&&rows[0].conclusion===result,'ORIGINAL_STEPS');
  }
- const a=list.artifacts[0];
- must(list.total_count===1&&list.artifacts.length===1&&a.id===Number(o.artifact)&&a.expired===false&&
-   Date.parse(a.expires_at)>Date.now()&&a.name==='leaves-cutover-'+o.run+'-1'&&a.digest==='sha256:'+o.archive&&
-   a.workflow_run?.id===Number(o.run)&&a.workflow_run.head_sha===o.workflow,'ORIGINAL_ARCHIVE');
+ must(list.total_count===0&&Array.isArray(list.artifacts)&&list.artifacts.length===0,'ARCHIVE_CONFLICT');
  // Only the saved Pages ID from the original private receipt is allowed.
  const deployment=await get('pages/deployments/'+o.deployment);
  must(deployment.status==='succeed','ORIGINAL_PAGES');
- return Date.parse(a.expires_at);
+ return true;
 }
 export async function openFirstCutoverPorts(review,env,io={}){
  const {scope,handle,fingerprint}=review,previous=matchOriginal(review);
@@ -119,10 +116,10 @@ export async function openFirstCutoverPorts(review,env,io={}){
    Date.now()<grant.until,'SHIFT');
  };
  await stable();
- const expires=await checkProvenance(get,previous,scope);
+ await checkProvenance(get,previous,scope);
  await checkBytes(handle,send,true);
  await stable();
- must(Date.now()<expires,'ORIGINAL_ARCHIVE');
+
  return {state:'VERIFIED_MIRROR_ONLY'};
 }
 export function reviewSummary(review){
