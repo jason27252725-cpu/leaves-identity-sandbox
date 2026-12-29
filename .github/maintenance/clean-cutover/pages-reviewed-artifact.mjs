@@ -94,8 +94,63 @@ function parsePair(b,release,policy){
 }
 const pointerKeys=new Set(['schema','environment','releaseId','entry','manifestHash','operationId','previousRootSha','previousCommit','previousReleaseId','createdAt','history']);
 const timestamp=v=>typeof v==='string'&&v.length<40&&Number.isFinite(Date.parse(v));
-const ordinaryHistory=h=>h&&Object.keys(h).sort().join(',')==='createdAt,operation,previousCommit,releaseId'&&
- h.operation==='publish'&&releaseRE.test(h.releaseId)&&oid(h.previousCommit)&&timestamp(h.createdAt);
+// Only the historical prefix from the reviewed sandbox pointer is eligible.
+// Entry n-1 binds the last n legacy rows AND the twelve following modern rows.
+// Each normal publish drops the oldest row. No legacy entry can be appended.
+const historicalSuffixes=[
+ 'a92e3feb5719e4e2de5c3e5ce59a0fb7b549824342e1acbdb02e715f055d5561',
+ '73202f4efaab9254ec7594914922648c6e1de171d72db3226756259d18c2e0ca',
+ 'dc95d33eb8c5b0717e6ccff8e9c7823df3bbb7386c8928b37fba96caf33cd158',
+ 'ce126fbcb5f104e017e783ccf4bcf9ffb94994ce62c62ca96f0c7e7aa7e2043c',
+ '82c4e73050de6abea5dd928cbad5c989fa3963777d8dc9241fc7f50db55fc83c',
+ '0638391a193fba10c3a4cb06616f7eccc9eb36f9e54f2160db89721799056cca',
+ '69a2bec80ff96fc91d1b3dce7ff35a500df422cc0bc4381199b6e6e687443a21',
+ 'aa1acf90cc7d99e3834b7a4cc9ae6a4cbee2560bca2a749bc33e4f7c9ee50059',
+ 'b8661651069b88b1dbafd3d96afee31a0ab744f358fdef85ded746c0ef448e8b',
+ '78d86c46984bfa1b8d8bfe46cb141df1a4623eb1f4dbee88db54714e21841d09',
+ 'c02ed4e237281edfe0cc3403fbeb7a5a6b7c6936b506631931caa8ae82d9d7fa',
+ '317adc49334aedd85fde85680b65f04b08fcf05363021092a6613cdf29be4d61',
+ 'a0ed918e5723561535f2347cf61ccc7240d26f6693d72c72708783faacc527f6',
+ '3c68c2e77f710a39518aff404c4404b5c5d816c9a48965b642c99a49693307f2',
+ 'a06147e026f8dfafb6b23616bcca2d35d87974055814bf8860ff3fcd9bedbde9',
+ 'ae815904a07cb768d0ad7146752dcad47e39c1cd0c873d705e06508309502ec9',
+ '6b8a927785179fa3f576c15c7c8f5a494e72f8ca43402029e15b2e0bf0340c44',
+ 'eb486d0d5ca163a3047fc29de3bb2410e13ec230d180a259ddd6ed1bc0d6b447',
+ 'dfe4e2002b359b0759bda5ce8d69618d0ddc1cc4ffbfadfa9b50f7bfb3ce555b',
+ '0d896335508440db14be3d4fc050bb1aabe09be1483bd9954a9b6f5327309880',
+ '9f11a0ff2e780fd991e576ab21414663ecda213b2bb1e7938709972b54f959d9',
+ '295d1531cb6e2eeee2971bbd1246d00b2f6eb193cf5a12c98fe5688db8b300e1',
+ 'd89af2b5d40b0daef49beddd71e45d42c61885337cbff225316f13f56daf44d8',
+ '4a3a1dbfed50b3dd6a519b2049fc54dace51ec62b2a47ae654e37077c99a3eea',
+ 'f6f9d36a05706bab49fcc0e03a2e61c8469661be34ad0e4fadf23ebd5ee2a1d5',
+ '09fcb4cb583bfa9f819faf4486151637e2ea0521a5a8b5c8b83858dc6815f07c',
+ '9384eba3756b47492c1398e78a9933c6d7756d8d454c0cd7e4b215d9fbb6d2d0',
+ '6dbf8030adc8ed64a254c0f2be82fc29f7d209e9f935b8d1b843abaa36e1be1a',
+ '534f17472778a963acf3e554dedef0c77c130cfd285e1e8f9d604318adceab03',
+ '3ae51356bab76037dc0d36ab580dcdf24f171b94325b966dcb0268e5540ecc0d',
+ '1132c4076fab10fd1c0002524e2d1a0fdfd882281244ef54136d31d2a52ba46f',
+ '18ba12b63ee9eda50940ba5db7a60e9950f654e2e7df035f99ca7c4c281fc2d8',
+ '231527b1c8f668f24d264af59e62d9be098ee09e4193c7dcff86a3d77b2fe171',
+ '8fa7c8ab5a5ed2f08838ffd9f8ec27e5d96892fdb1eb9b2a15fc9dec0d8fa0c0',
+ '6dec22ca61b89aec275c46332f7320f72631a2e643f12c21cb96451e848c1ece',
+ 'fe271df30e28aef56a7c3763a59544a0a019343be6c1e8302ad0ef179e28e0df',
+ '203f4eff3d93d6c5756a50d70979e344684c23ea399519b31d00905f704c9ac5',
+ '4ac02f127eed33308f897dc60efe578b8911fb44f5decbfbd2e596b5f9945f44'
+];
+const historicalRE=/^v\d{2}\.\d{2}\.\d{2}(?:-intake\.\d|-updater\.\d{6})?$/;
+function validHistory(rows){
+ let n=0;
+ for(const [index,h] of rows.entries()){
+   if(!h||Object.keys(h).sort().join(',')!=='createdAt,operation,previousCommit,releaseId'||
+      h.operation!=='publish'||typeof h.releaseId!=='string'||!oid(h.previousCommit)||!timestamp(h.createdAt))return false;
+   if(!releaseRE.test(h.releaseId)){
+     if(index!==n||!historicalRE.test(h.releaseId))return false;
+     n++;
+   }
+ }
+ return n===0||((rows.length===49||rows.length===50)&&n<=historicalSuffixes.length&&
+   sha(canon(rows.slice(0,n+12)))===historicalSuffixes[n-1]);
+}
 const issued=new WeakMap();
 export function createPagesArtifact({home,current,releases,scope},policy){
  ensure(policy?.repository==='jason27252725-cpu/leaves-identity-sandbox'&&typeof policy.hasPriorMaterial==='function'&&
@@ -105,7 +160,7 @@ export function createPagesArtifact({home,current,releases,scope},policy){
         ['cutover','ordinary-stage','ordinary-final'].includes(kind),'PAGES_SCOPE');
  ensure(current?.schema===1&&current.environment==='sandbox'&&releaseRE.test(current.releaseId)&&hex(current.manifestHash)&&
    current.entry===entry(current.releaseId)+core&&Object.keys(current).every(k=>pointerKeys.has(k))&&
-   Array.isArray(current.history)&&current.history.length<=50&&current.history.every(ordinaryHistory)&&
+   Array.isArray(current.history)&&current.history.length<=50&&validHistory(current.history)&&
    (current.createdAt===undefined||timestamp(current.createdAt))&&
    (current.previousCommit===undefined||oid(current.previousCommit))&&
    (current.previousRootSha===undefined||oid(current.previousRootSha))&&
