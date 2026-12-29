@@ -7,7 +7,7 @@ import {uploadTar} from './upload.mjs'
 import {rmSync} from 'node:fs'
 import {join,dirname} from 'node:path'
 import {tmpdir} from 'node:os'
-const prior='b83f8cb7eb77df3eaf1f5d4072812fa8a2c808b2', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
+const prior='817d40703f94ffab7e8283b428a45f436c8f88e1', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
 const workflow='.github/workflows/leaves-sandbox-window.yml', script='.github/maintenance/clean-cutover/window.mjs'
 const login='sandbox-maintenance/', windowPath=login+'window.mjs'
 const paths=['index.html',login+'index.html',login+'ui.mjs',login+'identity-client.mjs',windowPath]
@@ -66,6 +66,26 @@ export async function run(mode,e,ports={}){
  const fresh=()=>{const t=now();must(t>=start&&t<end)}
  // Single-use handoff. Nothing from the previous dispatch authorizes this one.
  const checkPrevious=async()=>{
+  const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
+  const w=latest.workflow_runs?.[0]
+  must(r.workflow_id===472244456&&latest.total_count===1&&latest.workflow_runs.length===1&&w?.id===52497084239&&
+    w.status==='completed'&&w.conclusion==='success'&&w.run_attempt===1&&w.head_sha===prior&&w.path===workflow&&
+    w.event==='workflow_dispatch'&&w.head_branch==='main'&&w.workflow_id===r.workflow_id&&w.repository?.id===1439891608&&
+    w.head_repository?.id===1439891608&&isOwner(w.actor)&&isOwner(w.triggering_actor)&&w.created_at==='2026-12-29T10:04:02Z'&&
+    w.display_title==='Window only | '+prior+' | attempt 1'&&Date.parse(w.created_at)+1200000<=start)
+  const reviews=await get('actions/runs/'+w.id+'/approvals')
+  must(Array.isArray(reviews)&&reviews.length===1&&reviews[0].state==='approved'&&isOwner(reviews[0].user)&&
+    reviews[0].environments?.length===1&&reviews[0].environments[0].id===31826241560&&reviews[0].environments[0].name===environment)
+  const outputW=await get('actions/runs/'+w.id+'/artifacts'),proof=outputW.artifacts?.[0]
+  must(outputW.total_count===1&&outputW.artifacts.length===1&&proof.id===18134900714&&proof.name==='leaves-window-52497084239-1'&&
+   proof.workflow_run?.id===w.id&&proof.workflow_run?.head_sha===prior&&proof.digest==='sha256:43819576e148faae33beb825fef1102eddfb6de137689d7092d46d345deaf3e6')
+  const oldHead='b83f8cb7eb77df3eaf1f5d4072812fa8a2c808b2',link=await get('commits/'+prior)
+  const expected=new Map([[".github/maintenance/clean-cutover/window.mjs","dc09ab8919c910fcee260e428ec5036c689c6d76"]])
+  must(link.sha===prior&&link.parents?.length===1&&link.parents[0].sha===oldHead&&link.files?.length===expected.size&&
+   new Set(link.files.map(x=>x.filename)).size===expected.size&&link.files.every(x=>x.status==='modified'&&expected.has(x.filename)&&x.sha===expected.get(x.filename)))
+  await checkWindow11(oldHead)
+ }
+ const checkWindow11=async prior=>{
   const latest=await get('actions/runs?branch=main&event=workflow_dispatch&head_sha='+prior+'&per_page=3')
   const w=latest.workflow_runs?.[0]
   must(r.workflow_id===472244456&&latest.total_count===1&&latest.workflow_runs.length===1&&w?.id===52489832167&&
