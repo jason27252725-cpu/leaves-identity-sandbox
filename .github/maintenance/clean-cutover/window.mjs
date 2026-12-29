@@ -7,7 +7,7 @@ import {uploadTar} from './upload.mjs'
 import {rmSync} from 'node:fs'
 import {join,dirname} from 'node:path'
 import {tmpdir} from 'node:os'
-const prior='f92c6e0c60b2d4ce0ff8884272e9f75e5ddaba5a', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
+const prior='ae93e5179214c892183f34e30c259800b426b2b3', guard='d9fc0569c6350ee8755738aafaf32bf2697be195'
 const workflow='.github/workflows/leaves-sandbox-window.yml', script='.github/maintenance/clean-cutover/window.mjs'
 const login='sandbox-maintenance/', windowPath=login+'window.mjs'
 const paths=['index.html',login+'index.html',login+'ui.mjs',login+'identity-client.mjs',windowPath]
@@ -30,13 +30,15 @@ export function audit(files,start){
 export function archive(files,start){
  audit(files,start)
  const dir=mkdtempSync(join(tmpdir(),'leaves-window-')),tar=join(dir,'artifact.tar')
- mkdirSync(join(dir,login))
- for(const k of paths)writeFileSync(join(dir,k),files.get(k),{flag:'wx',mode:0o644})
+ const site=join(dir,'site')
+ mkdirSync(site,{mode:0o755});mkdirSync(join(site,login),{mode:0o755})
+ for(const k of paths)writeFileSync(join(site,k),files.get(k),{flag:'wx',mode:0o644})
  const opts={cwd:dir,stdio:'pipe',env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot}}
- // Pages requires a literal ./ on every tar entry. Check before upload.
- const members=paths.map(k=>'./'+k)
- execFileSync('tar',['-cf',tar,...members],opts)
- must(execFileSync('tar',['-tf',tar],opts).toString().trim().split(/\r?\n/).join(',')===members.join(','))
+ // Archive just the five audited files from a private staging root, including both directories.
+ execFileSync('tar',['-cf',tar,'-C',site,'.'],opts)
+ const want=['./','./'+login,...paths.map(k=>'./'+k)].sort()
+ const got=execFileSync('tar',['-tf',tar],opts).toString().trim().split(/\r?\n/).sort()
+ must(got.length===want.length&&got.every((x,i)=>x===want[i]))
  for(const k of paths)must(execFileSync('tar',['-xOf',tar,'./'+k],opts).equals(Buffer.from(files.get(k))))
  return tar
 }
@@ -57,7 +59,7 @@ export async function run(mode,e,ports={}){
  must(id(r.id)===run&&r.run_attempt===1&&r.head_sha===head&&r.path===workflow&&r.head_branch==='main'&&
   r.repository?.id===1439891608&&r.head_repository?.id===1439891608&&r.event==='workflow_dispatch'&&r.status==='in_progress'&&
   valid(id(r.workflow_id))&&isOwner(r.actor)&&isOwner(r.triggering_actor)&&c.sha===head&&c.parents.length===1&&c.parents[0].sha===prior&&
-  c.files.length===1&&c.files[0].filename===script&&c.files[0].status==='modified')
+  c.files.length===2&&c.files.every(f=>f.status==='modified')&&[script,script.replace('/window.mjs','/upload.mjs')].every(k=>c.files.some(f=>f.filename===k)))
  const start=Date.parse(r.created_at),end=start+1200000
  const fresh=()=>{const t=now();must(t>=start&&t<end)}
  const stable=async()=>{
@@ -89,7 +91,9 @@ export async function run(mode,e,ports={}){
  await stable()
  const observed=tag=>async (...args)=>{
   const response=await send(...args)
-  log('window '+tag+' HTTP '+response.status)
+  const rid=response.headers?.get('x-github-request-id')
+  const safeId=typeof rid==='string'&&/^[0-9a-f]{2,16}(?::[0-9a-f]{2,20}){2,6}$/i.test(rid)?rid:'unavailable'
+  log('window '+tag+' HTTP '+response.status+' request-id '+safeId)
   return response
  }
  const result=await getJson(api+'pages/deployments',e,observed('create'),{artifact_id:Number(found.id),environment,pages_build_version:head,oidc_token:oidc})
@@ -99,8 +103,14 @@ export async function run(mode,e,ports={}){
  for(let i=0;i<24;i++){
   fresh()
   const status=await getJson(api+'pages/deployments/'+dep,e,observed('poll'))
-  const known=['queued','pending','in_progress','updating_pages','succeed','failed','cancelled','canceled','deployment_failed','deployment_content_failed','deployment_cancelled','deployment_lost','deployment_error','deployment_failed_to_start']
+  const known=['deployment_in_progress','deployment_attempt_error','deployment_queued','deployment_pending','queued','pending','in_progress','updating_pages','succeed','failed','cancelled','canceled','deployment_failed','deployment_content_failed','deployment_cancelled','deployment_lost','deployment_error','deployment_failed_to_start']
   log('window Pages '+(known.includes(status?.status)?status.status:'unknown'))
+  if(status.status==='deployment_failed'||status.status==='deployment_content_failed'){
+   // No response text, paths, headers or free-form errors in logs.
+   const reason=String(status?.error?.message??status?.message??'')
+   const categories=[['archive',/archive|tarball|decompress|unzip|untar|extract/i],['artifact',/artifact/i],['limit',/quota|rate limit|too large/i],['authorization',/permission|unauthorized|forbidden/i],['timeout',/timed out|timeout/i]]
+   log('window diagnostic '+(categories.find(([,re])=>re.test(reason))?.[0]??'unspecified'))
+  }
   if(status.status==='succeed'){
    let seq=0
    for(const [k,h] of rows){

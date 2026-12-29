@@ -29,7 +29,7 @@ if(!isMainThread){
   const {name,tar}=workerData
   const {dirname}=await import('node:path')
   const {DefaultArtifactClient}=await import('@actions/artifact')
-  const {id,digest}=await new DefaultArtifactClient().uploadArtifact(name,[tar],dirname(tar),{retentionDays:1,compressionLevel:0})
+  const {id,digest}=await new DefaultArtifactClient().uploadArtifact(name,[tar],dirname(tar),{retentionDays:1,compressionLevel:6})
   parentPort.postMessage({id,digest})
  }catch{process.exitCode=1}
 }
