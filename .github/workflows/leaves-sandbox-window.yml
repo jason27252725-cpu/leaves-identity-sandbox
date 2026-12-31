@@ -29,6 +29,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pages: read
     outputs:
       digest: ${{ steps.check.outputs.digest }}
     steps:
