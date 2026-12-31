@@ -22,7 +22,7 @@ const valid=x=>/^[1-9][0-9]{0,15}$/.test(x)&&Number.isSafeInteger(Number(x))
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 
 const root='.github/maintenance/clean-cutover/'
-const filesChanged=[script,root+'first.mjs']
+const filesChanged=[script,workflow]
 const original='52589925621', originalHead='a3b39d5068df88abadc38e439664ac9b998a7474'
 const core='v29.53.05-auto.100017', task='sb-only-81-100015-100017-2c45a67c-250468511207'
 const routeHash='2c45a67c5e2774c890577f1a4f934dff6a827d0667e0530499bdd22640d78e7e'
@@ -69,7 +69,7 @@ function lockedSource(head,io){
  return {cases,scan,get}
 }
 export function assemble(source,{operation,run,start,control}){
- must(['add','retire'].includes(operation)&&valid(run)&&+run>+original&&sha40(control)&&control!==originalHead)
+ must(operation==='add'&&valid(run)&&+run>+original&&sha40(control)&&control!==originalHead)
  const {handle,scope,fingerprint}=source.cases(run,control)
  must(cutoverFingerprint(scope)===fingerprint&&scope.run===run&&scope.job===task&&scope.attempt===1&&scope.sourceSha===prior&&scope.workflowSha===control)
  const base=copyReviewedFiles(handle)
@@ -164,7 +164,7 @@ async function publicCheck(files,send,run,retired,full,replaceExpired=false){
 export async function run(mode,e,ports={}){
  const {send=fetch,now=Date.now,deliver=upload,identity=()=>issue(null,e,send),pause=wait,log=console.log}=ports
  const head=e.GITHUB_SHA,run=e.GITHUB_RUN_ID,ref='refs/heads/main'
- must(['review','window'].includes(mode)&&e.GITHUB_JOB===mode&&e.GITHUB_ACTIONS==='true'&&e.GITHUB_SERVER_URL==='https://github.com'&&
+ must(mode==='review'&&e.GITHUB_JOB===mode&&e.GITHUB_ACTIONS==='true'&&e.GITHUB_SERVER_URL==='https://github.com'&&
   e.GITHUB_REPOSITORY===repo&&e.GITHUB_REPOSITORY_ID==='1439891608'&&e.GITHUB_REPOSITORY_OWNER_ID==='250059375'&&
   e.GITHUB_REF===ref&&e.GITHUB_REF_TYPE==='branch'&&e.GITHUB_WORKFLOW_REF===repo+'/'+workflow+'@'+ref&&
   e.GITHUB_WORKFLOW_SHA===head&&e.WINDOW_HEAD===head&&/^[a-f0-9]{40}$/.test(head)&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&
@@ -182,7 +182,7 @@ export async function run(mode,e,ports={}){
  log('verified dispatch '+receipt)
  const source=lockedSource(head,ports.io)
  const install=adding?c:await get('commits/'+control)
- must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='9b61488e78e759bfffc65f9c3b56cedf38eadb93'&&
+ must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='9bc6363b4f5547e9c28b27a6ccaebed8869c391a'&&
   install.files.length===filesChanged.length&&new Set(install.files.map(x=>x.filename)).size===filesChanged.length&&
   install.files.every(x=>filesChanged.includes(x.filename)&&x.status==='modified'&&
     x.sha===gitId('blob',source.get(x.filename))))
@@ -386,75 +386,7 @@ export async function run(mode,e,ports={}){
   log('review '+operation+' '+rows.length+' '+sha(JSON.stringify(rows)))
   return {digest,end}
  }
- must(e.WINDOW_DIGEST===digest)
- approval(await get(path+'/approvals'))
- const name='leaves-window-'+run+'-1'
- const existing=await get(path+'/artifacts')
- must(existing.total_count===0&&existing.artifacts.length===0)
- await stable()
- audit(files)
- must(await dispatchReceipt(get,head,run,operation)===receipt)
- const found=await deliver(name,files,audit)
- must(Number(found.id)>18174207844&&found.archiveDigest!=='9cb10fab7f1c373d1a70a42427e4bb662e4141c90d7c43b8bc660f3e00ce4b95')
- must(valid(found.id)&&/^[a-f0-9]{64}$/.test(found.archiveDigest))
- log('window artifact '+found.id+' '+found.archiveDigest)
- // One upload only. Poll only an explicit empty listing for that exact run and name.
- const readBack=async key=>{
-  must(key===path+'/artifacts?name='+name)
-  const started=now()
-  for(const delay of [0,500,1000,2000,4000]){
-   fresh()
-   if(delay){must(now()+delay<Math.min(end,started+15000));await pause(delay)}
-   fresh()
-   const list=await get(key)
-   fresh()
-   must(now()-started<15000)
-   if(list?.total_count!==0||!Array.isArray(list.artifacts)||list.artifacts.length!==0)return list
-   log('window artifact list empty')
-  }
-  throw Error('READ_ORIGINAL')
- }
- log('window verify artifact')
- await verifyArchive(name,found,e,readBack)
- log('window artifact verified')
- const oidc=await identity()
- must(typeof oidc==='string'&&oidc.length>0)
- log('window identity ready')
- await stable()
- log('window branch rechecked')
- const observed=tag=>async (...args)=>{
-  if(tag==='create')log('window create intent')
-  const response=await send(...args)
-  const rid=response.headers?.get('x-github-request-id')
-  const safeId=typeof rid==='string'&&/^[0-9a-f]{2,16}(?::[0-9a-f]{2,20}){2,6}$/i.test(rid)?rid:'unavailable'
-  log('window '+tag+' HTTP '+response.status+' request-id '+safeId)
-  return response
- }
- const result=await getJson(api+'pages/deployments',e,observed('create'),{artifact_id:Number(found.id),environment,pages_build_version:head,oidc_token:oidc})
- const dep=id(result.id)
- must(valid(dep)||/^[a-f0-9]{40}$/.test(dep))
- log('window deployment '+dep)
- for(let i=0;i<24;i++){
-  fresh()
-  const status=await getJson(api+'pages/deployments/'+dep,e,observed('poll'))
-  const known=['deployment_in_progress','deployment_attempt_error','deployment_queued','deployment_pending','queued','pending','in_progress','updating_pages','succeed','failed','cancelled','canceled','deployment_failed','deployment_content_failed','deployment_cancelled','deployment_lost','deployment_error','deployment_failed_to_start']
-  log('window Pages '+(known.includes(status?.status)?status.status:'unknown'))
-  if(status.status==='deployment_failed'||status.status==='deployment_content_failed'){
-   // No response text, paths, headers or free-form errors in logs.
-   const reason=String(status?.error?.message??status?.message??'')
-   const categories=[['archive',/archive|tarball|decompress|unzip|untar|extract/i],['artifact',/artifact/i],['limit',/quota|rate limit|too large/i],['authorization',/permission|unauthorized|forbidden/i],['timeout',/timed out|timeout/i]]
-   log('window diagnostic '+(categories.find(([,re])=>re.test(reason))?.[0]??'unspecified'))
-  }
-  if(status.status==='succeed'){
-   await publicCheck(files,send,run,!adding,true)
-   log('verified public release '+operation+' '+rows.length+' (archive marker checked in archive)')
-   await stable()
-   return {digest,end,artifact:found.id,deployment:dep}
-  }
-  must(!['failed','cancelled','canceled','deployment_failed','deployment_content_failed','deployment_cancelled','deployment_lost','deployment_error','deployment_failed_to_start'].includes(status.status))
-  await pause(5000)
- }
- throw Error('READ_ORIGINAL')
+ throw Error("READ_ONLY")
 }
 const failures=new WeakMap()
 function locationOf(e){
@@ -474,8 +406,7 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   if(mode!=='review')throw Error('ACTION_ONLY')
   {
    const x=await run(mode,process.env)
-   if(mode==='review')appendFileSync(process.env.GITHUB_OUTPUT,'digest='+x.digest+'\n')
-   console.log('window manifest '+x.digest+' until '+new Date(x.end).toISOString())
+   console.log('READ_ONLY_REVIEW_OK')
   }
  }catch(e){console.log('HOLD_CHECK_ORIGINAL_NO_RERUN',...reason(e));process.exitCode=1}
 }
