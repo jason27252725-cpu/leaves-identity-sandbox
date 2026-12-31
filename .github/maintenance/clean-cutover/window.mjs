@@ -22,7 +22,7 @@ const valid=x=>/^[1-9][0-9]{0,15}$/.test(x)&&Number.isSafeInteger(Number(x))
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 
 const root='.github/maintenance/clean-cutover/'
-const filesChanged=[script,root+'first.mjs',root+'mirror-window-ui.mjs']
+const filesChanged=[script,root+'first.mjs']
 const original='52589925621', originalHead='a3b39d5068df88abadc38e439664ac9b998a7474'
 const core='v29.53.05-auto.100017', task='sb-only-81-100015-100017-2c45a67c-250468511207'
 const routeHash='2c45a67c5e2774c890577f1a4f934dff6a827d0667e0530499bdd22640d78e7e'
@@ -120,6 +120,16 @@ function checkRun(w,run,head,path,flow){
       w.workflow_id===flow&&w.event==='workflow_dispatch'&&isOwner(w.actor)&&isOwner(w.triggering_actor)&&
       [w.repository,w.head_repository].every(x=>x?.id===1439891608&&x.full_name===repo))
 }
+async function dispatchReceipt(get,head,run,operation){
+ const main=await get('git/ref/heads/main')
+ must(main.object?.sha===head)
+ const list=await get('actions/workflows/472244456/runs?event=workflow_dispatch&head_sha='+head+'&per_page=2')
+ must(list.total_count===1&&list.workflow_runs.length===1)
+ const current=list.workflow_runs[0]
+ checkRun(current,run,head,workflow,472244456)
+ must(current.display_title==='53 '+operation+' | '+head+' | attempt 1'&&current.status==='in_progress')
+ return ['sandbox-mirror',operation,head,run,'1'].join('/')
+}
 function approval(rows){
  const a=rows[0]
  must(rows.length===1&&isOwner(a.user)&&a.state==='approved'&&a.environments.length===1&&a.environments[0].id===31826241560&&a.environments[0].name===environment)
@@ -168,9 +178,11 @@ export async function run(mode,e,ports={}){
  must(r.status==='in_progress'&&r.display_title==='53 '+operation+' | '+head+' | attempt 1'&&c.sha===head&&c.parents?.length===1)
  const adding=operation==='add',control=adding?head:c.parents[0].sha
  must(sha40(control)&&control!==originalHead)
+ const receipt=await dispatchReceipt(get,head,run,operation)
+ log('verified dispatch '+receipt)
  const source=lockedSource(head,ports.io)
  const install=adding?c:await get('commits/'+control)
- must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='b5d4a8352d7eb356aeab2cde089c40fe539591af'&&
+ must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='7fa5daddb795b31b4f08a2927a183974b38b28e0'&&
   install.files.length===filesChanged.length&&new Set(install.files.map(x=>x.filename)).size===filesChanged.length&&
   install.files.every(x=>filesChanged.includes(x.filename)&&x.status==='modified'&&
     x.sha===gitId('blob',source.get(x.filename))))
@@ -381,6 +393,7 @@ export async function run(mode,e,ports={}){
  must(existing.total_count===0&&existing.artifacts.length===0)
  await stable()
  audit(files)
+ must(await dispatchReceipt(get,head,run,operation)===receipt)
  const found=await deliver(name,files,audit)
  must(Number(found.id)>18174207844&&found.archiveDigest!=='9cb10fab7f1c373d1a70a42427e4bb662e4141c90d7c43b8bc660f3e00ce4b95')
  must(valid(found.id)&&/^[a-f0-9]{64}$/.test(found.archiveDigest))
