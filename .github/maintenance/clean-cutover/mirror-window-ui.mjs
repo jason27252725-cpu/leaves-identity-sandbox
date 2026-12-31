@@ -9,7 +9,7 @@ export function maintenance(doc,win,net=globalThis.fetch){
  const client=make();let second=null,busy=false,phase='closed',ticket=null,challenge=null,deadline=0,timer,retired=false;
  const owner=p=>p?.role==='owner'&&p.environment==='sandbox'&&p.state==='active'&&p.permissions?.['technical.release']==='company';
  const check=()=>must(!retired&&win.top===win.self&&win.location.href===root&&windowSpec.enabled===true&&
-   Date.now()>=windowSpec.start&&Date.now()<windowSpec.end&&windowSpec.end-windowSpec.start<=1200000&&
+   Date.now()>=windowSpec.start&&Date.now()<windowSpec.end&&windowSpec.end-windowSpec.start<=3300000&&
    (!deadline||Date.now()<deadline));
  function display(step,msg,label=''){
   phase=step;out.textContent=msg;code.value='';
