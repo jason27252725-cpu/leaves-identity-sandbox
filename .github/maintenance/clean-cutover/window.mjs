@@ -22,7 +22,7 @@ const valid=x=>/^[1-9][0-9]{0,15}$/.test(x)&&Number.isSafeInteger(Number(x))
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 
 const root='.github/maintenance/clean-cutover/'
-const filesChanged=[script,root+'first.mjs',workflow]
+const filesChanged=[script,root+'first.mjs']
 const original='52589925621', originalHead='a3b39d5068df88abadc38e439664ac9b998a7474'
 const core='v29.53.05-auto.100017', task='sb-only-81-100015-100017-2c45a67c-250468511207'
 const routeHash='2c45a67c5e2774c890577f1a4f934dff6a827d0667e0530499bdd22640d78e7e'
@@ -172,7 +172,7 @@ export async function run(mode,e,ports={}){
 
  const operation=e.WINDOW_OPERATION
  must(['add','retire'].includes(operation)&&valid(run)&&+run>+original)
- const get=p=>getJson(api+p,e,send),path='actions/runs/'+run
+ const get=p=>observedRead(note=>getJson(api+p,e,async(...args)=>note(await send(...args)))),path='actions/runs/'+run
  const [r,c]=await Promise.all([get(path),get('commits/'+head)])
  checkRun(r,run,head,workflow,472244456)
  must(r.status==='in_progress'&&r.display_title==='53 '+operation+' | '+head+' | attempt 1'&&c.sha===head&&c.parents?.length===1)
@@ -182,7 +182,7 @@ export async function run(mode,e,ports={}){
  log('verified dispatch '+receipt)
  const source=lockedSource(head,ports.io)
  const install=adding?c:await get('commits/'+control)
- must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='3961c6de0b1c526d4d592af9d0f49a31c1c25925'&&
+ must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='9b61488e78e759bfffc65f9c3b56cedf38eadb93'&&
   install.files.length===filesChanged.length&&new Set(install.files.map(x=>x.filename)).size===filesChanged.length&&
   install.files.every(x=>filesChanged.includes(x.filename)&&x.status==='modified'&&
     x.sha===gitId('blob',source.get(x.filename))))
@@ -212,7 +212,7 @@ export async function run(mode,e,ports={}){
    must(gitId('blob',installed)===before)
    const old=(await get(priorPath+'/artifacts?name=leaves-cutover-'+original+'-1'))
    must(old.total_count===0&&Array.isArray(old.artifacts)&&old.artifacts.length===0)
-   must((await get('pages/deployments/'+originalHead)).status==='succeed')
+   const pagesResult=await get('pages/deployments/'+originalHead);try{must(pagesResult.status==='succeed')}catch(e){if(e instanceof Error)failures.set(e,['window:215',200]);throw e}
  }else{
    must(head!==control&&c.files.length===1&&c.files[0].filename===pointer&&c.files[0].status==='modified'&&
     c.files[0].sha===gitId('blob',installed)&&installed.equals(files.get(pointer)))
@@ -456,6 +456,18 @@ export async function run(mode,e,ports={}){
  }
  throw Error('READ_ORIGINAL')
 }
+const failures=new WeakMap()
+function locationOf(e){
+ const m=/\/(window|first|scope|pages-reviewed-artifact|delivery)\.mjs:([0-9]{1,5}):[0-9]+/.exec(String(e?.stack||''))
+ return m?m[1]+':'+m[2]:'unknown'
+}
+async function observedRead(read){
+ const point=new Error()
+ let status='none'
+ try{return await read(response=>{if(Number.isInteger(response.status)&&response.status>=100&&response.status<=599)status=response.status;return response})}
+ catch(e){if(e instanceof Error)failures.set(e,[[...String(point.stack).matchAll(/\/window\.mjs:([0-9]{1,5}):[0-9]+/g)].slice(2,3).map(x=>'window:'+x[1])[0]||locationOf(e),status]);throw e}
+}
+function reason(e){return failures.get(e)||[locationOf(e),'none']}
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  try{
   const mode=process.argv[2]
@@ -465,5 +477,5 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
    if(mode==='review')appendFileSync(process.env.GITHUB_OUTPUT,'digest='+x.digest+'\n')
    console.log('window manifest '+x.digest+' until '+new Date(x.end).toISOString())
   }
- }catch{console.log('HOLD_CHECK_ORIGINAL_NO_RERUN');process.exitCode=1}
+ }catch(e){console.log('HOLD_CHECK_ORIGINAL_NO_RERUN',...reason(e));process.exitCode=1}
 }
