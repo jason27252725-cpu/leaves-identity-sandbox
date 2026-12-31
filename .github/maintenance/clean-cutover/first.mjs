@@ -1,8 +1,38 @@
-import {repo,environment,must,api,getJson,checkBytes,atHead,readRelease,gitId,issue,matcher,blob,buildSnapshot} from './delivery.mjs';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {origin,repo,environment,must,api,getJson,checkBytes,atHead,readRelease,gitId,issue,matcher,blob,buildSnapshot} from './delivery.mjs';
 import {sha,manifest} from './pages-reviewed-artifact.mjs';
 import {cutoverFingerprint,dispatchDigest} from './scope.mjs';
 import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
+// Only public, credential-free GETs. The request budget includes both backoffs.
+export async function publicRead(send,url,options){
+ const {signal}=options
+ must((options.method??'GET')==='GET'&&options.redirect==='error'&&!options.headers&&!options.body&&
+  (url.startsWith(origin)||url.startsWith('https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-site-router?sandbox_entry=')))
+ for(let attempt=0; ;attempt++){
+  signal.throwIfAborted()
+  let delay=350*2**attempt
+  try{
+   const response=await send(url,{...options,credentials:'omit'})
+   if(attempt>=2||response.status!==503)return response
+   const after=response.headers.get('retry-after')
+   if(after!==null){
+    const floor=/^\d+$/.test(after)?Number(after)*1000:Date.parse(after)-Date.now()
+    if(!Number.isFinite(floor)||floor>3000)return response
+    delay=Math.max(delay,floor)
+   }
+   await response.body?.cancel()
+  }catch(e){
+   if(signal.aborted||attempt>=2||!['ECONNRESET','ETIMEDOUT','EAI_AGAIN','UND_ERR_SOCKET'].includes(e?.cause?.code))throw e
+  }
+  await sleep(delay,undefined,{signal})
+ }
+}
+export async function verifyMirrorFiles(handle,send){
+ const total=AbortSignal.timeout(70000)
+ await checkBytes(handle,(url,opts)=>publicRead(send,url,{...opts,signal:AbortSignal.any([total,opts.signal])}),true)
+ total.throwIfAborted()
+}
 const audience='https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-website-publisher/sandbox-core';
 const file='.github/workflows/leaves-sandbox-app-check.yml';
 export function assembleReviewed({head,meta,prior,data,run,home,workflowBlob,scan,workflowHead}){
@@ -84,7 +114,7 @@ async function checkProvenance(get,previous,scope){
  const o=original,base='actions/runs/'+o.run;
  const [r,jobs,list,commit]=await Promise.all([get(base),get(base+'/attempts/1/jobs'),
   get(base+'/artifacts?name=leaves-cutover-'+o.run+'-1'),get('git/commits/'+scope.workflowSha)]);
- must(commit.sha===scope.workflowSha&&commit.parents?.length===1&&commit.parents[0].sha==='4e3150ac11d40a21360ddf66fdcd76e059defc45','CONTROL_PARENT');
+ must(commit.sha===scope.workflowSha&&commit.parents?.length===1&&commit.parents[0].sha==='c5ef569362de15b0a9d4b1075200c89542be7c30','CONTROL_PARENT');
  must(String(r.id)===o.run&&r.run_attempt===1&&r.status==='completed'&&r.conclusion==='failure'&&
   r.repository?.full_name===repo&&r.head_branch==='main'&&r.event==='workflow_dispatch'&&r.path===file&&
   r.head_sha===o.workflow&&r.display_title==='Sandbox | first-clean-cutover | '+dispatchDigest(previous),'ORIGINAL_RUN');
@@ -129,7 +159,7 @@ export async function openFirstCutoverPorts(review,env,io={}){
  };
  await stable();
  await checkProvenance(get,previous,scope);
- await checkBytes(handle,send,true);
+ await verifyMirrorFiles(handle,send);
  await stable();
 
  return {state:'VERIFIED_MIRROR_ONLY'};

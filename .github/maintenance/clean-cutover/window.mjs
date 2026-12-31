@@ -1,5 +1,5 @@
 import {api,origin,repo,environment,must,getJson,verifyArchive,issue,gitId,blob,readRelease,matcher} from './delivery.mjs'
-import {assembleReviewed,historicalPages53} from './first.mjs'
+import {assembleReviewed,historicalPages53,publicRead} from './first.mjs'
 import {copyReviewedFiles} from './pages-reviewed-artifact.mjs'
 import {cutoverFingerprint} from './scope.mjs'
 import {createHash} from 'node:crypto'
@@ -131,20 +131,53 @@ async function runs(get,flow,head){
  }
  return rows
 }
-async function dispatchReceipt(get,head,run,operation){
+// A read-only failure has no companion app. Never count it as a successful window.
+async function noWindow(get,row,head,operation,next){
+ const key='actions/runs/'+row.id
+ must(row.status==='completed'&&row.conclusion==='failure'&&
+  row.display_title==='53 '+operation+' | '+head+' | attempt 1'&&
+  row.id<next.id&&Date.parse(row.created_at)<=Date.parse(row.updated_at)&&Date.parse(row.updated_at)<=Date.parse(next.created_at))
+ const [jobs,approvals,art]=await Promise.all(['/attempts/1/jobs','/approvals','/artifacts'].map(s=>get(key+s)))
+ must(jobs.total_count===2&&jobs.jobs.length===2&&jobs.jobs.every(j=>j.run_id===row.id&&
+  j.head_sha===head&&j.run_attempt===1&&j.status==='completed'))
+ const review=jobs.jobs.find(j=>j.name==='review'),window=jobs.jobs.find(j=>j.name==='window')
+ must(review?.conclusion==='failure'&&window?.conclusion==='skipped'&&Array.isArray(window.steps)&&window.steps.length===0)
+ must(Array.isArray(approvals)&&!approvals.length&&art.total_count===0&&Array.isArray(art.artifacts)&&!art.artifacts.length)
+}
+async function history(get,head,operation,until,current){
+ const rows=await runs(get,472244456,head)
+ if(current){
+  const last=rows.pop()
+  must(last?.id===until.id&&last.status==='in_progress'&&last.created_at===until.created_at&&
+   last.display_title==='53 '+operation+' | '+head+' | attempt 1')
+ }
+ const windows=[]
+ for(let i=0;i<rows.length;i++){
+  const old=rows[i],next=rows[i+1]||until
+  must(old.id<next.id&&old.status==='completed'&&Date.parse(old.updated_at)<=Date.parse(next.created_at))
+  if(old.conclusion==='failure')await noWindow(get,old,head,operation,next)
+  else{
+   must(operation==='add'&&old.conclusion==='success'&&old.display_title==='53 add | '+head+' | attempt 1')
+   windows.push({old,next})
+  }
+ }
+ return windows
+}
+async function dispatchReceipt(get,head,run,operation,created){
  const main=await get('git/ref/heads/main')
  must(main.object?.sha===head)
- const rows=await runs(get,472244456,head),current=rows.pop()
- must(current&&String(current.id)===run&&current.status==='in_progress'&&current.display_title==='53 '+operation+' | '+head+' | attempt 1')
- must(operation==='add'||!rows.length)
- for(const old of rows)must(old.status==='completed'&&old.conclusion==='success'&&Date.parse(old.created_at)+3300000<Date.parse(current.created_at))
+ const windows=await history(get,head,operation,{id:+run,created_at:created},true)
+ for(const {old} of windows)must(Date.parse(old.created_at)+3300000<Date.parse(created))
  return ['sandbox-mirror',operation,head,run,'1'].join('/')
 }
-async function pairs(get,head,source,until){
- const windows=await runs(get,472244456,head),apps=await runs(get,464896450,head)
- must(windows.length>0&&windows.length===apps.length)
+async function pairs(get,head,source,until,current=false){
+ const entries=await history(get,head,'add',until,current)
+ const apps=await runs(get,464896450,head)
+ must(entries.length===apps.length)
+ if(!entries.length){must(!until.retiring);return null}
+ const windows=entries.map(x=>x.old)
  for(let i=0;i<windows.length;i++){
-  const w=windows[i],a=apps[i],next=windows[i+1]||until
+  const w=windows[i],a=apps[i],next=entries[i].next
   must(w.id<a.id&&a.id<next.id&&w.status==='completed'&&w.conclusion==='success'&&
    w.display_title==='53 add | '+head+' | attempt 1'&&a.status==='completed'&&
    Date.parse(w.updated_at)<=Date.parse(a.created_at)&&Date.parse(a.updated_at)<=Date.parse(next.created_at))
@@ -160,6 +193,19 @@ async function pairs(get,head,source,until){
  return [windows.at(-1),apps.at(-1)]
 }
 
+async function previousOverlay(get,head,source,r,parent){
+ // This control follows the failed preflight on the installed parent.
+ // Walk back only across the pinned parent to the last verified overlay.
+ let pair=await pairs(get,head,source,r,true)
+ if(!pair)pair=await pairs(get,parent,source,r)
+ if(!pair){
+  const commit=await get('commits/'+parent)
+  must(commit.sha===parent&&commit.parents?.length===1&&commit.parents[0].sha==='4e3150ac11d40a21360ddf66fdcd76e059defc45')
+  pair=await pairs(get,commit.parents[0].sha,source,r)
+ }
+ must(pair)
+ return pair[0]
+}
 function approval(rows){
  const a=rows[0]
  must(rows.length===1&&isOwner(a.user)&&a.state==='approved'&&a.environments.length===1&&a.environments[0].id===31826241560&&a.environments[0].name===environment)
@@ -175,7 +221,7 @@ async function publicCheck(files,send,run,retired,full){
   let status='none',kind='transport'
   try{
    signal.throwIfAborted()
-   const response=await send(url,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',signal})
+   const response=await publicRead(send,url,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',signal})
    status=response.status
    kind=status===200?'content':'http'
    await validate(response)
@@ -236,11 +282,11 @@ export async function run(mode,e,ports={}){
  must(r.status==='in_progress'&&r.display_title==='53 '+operation+' | '+head+' | attempt 1'&&c.sha===head&&c.parents?.length===1)
  const adding=operation==='add',control=adding?head:c.parents[0].sha
  must(sha40(control)&&control!==originalHead)
- const receipt=await dispatchReceipt(get,head,run,operation)
+ const receipt=await dispatchReceipt(get,head,run,operation,r.created_at)
  log('verified dispatch '+receipt)
  const source=lockedSource(head,ports.io)
  const install=adding?c:await get('commits/'+control)
- must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='4e3150ac11d40a21360ddf66fdcd76e059defc45'&&
+ must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='c5ef569362de15b0a9d4b1075200c89542be7c30'&&
   install.files.length===filesChanged.length&&new Set(install.files.map(x=>x.filename)).size===filesChanged.length&&
   install.files.every(x=>filesChanged.includes(x.filename)&&x.status==='modified'&&
     x.sha===gitId('blob',source.get(x.filename))))
@@ -266,20 +312,7 @@ export async function run(mode,e,ports={}){
    const old=(await get(priorPath+'/artifacts?name=leaves-cutover-'+original+'-1'))
    must(old.total_count===0&&Array.isArray(old.artifacts)&&old.artifacts.length===0)
    historicalPages53(selected[0])
-   const prevHead=install.parents[0].sha
-   const priorRuns=await runs(get,472244456,head)
-   const same=priorRuns.filter(x=>x.id!==r.id)
-   must(priorRuns.at(-1).id===r.id)
-   const previousHead=same.length?head:prevHead
-   const read=async key=>{
-    const value=await get(key)
-    if(key==='actions/workflows/472244456/runs?event=workflow_dispatch&head_sha='+head+'&per_page=100'){
-      must(value.workflow_runs.length===value.total_count&&value.workflow_runs.filter(x=>x.id===r.id).length===1)
-      return {...value,total_count:value.total_count-1,workflow_runs:value.workflow_runs.filter(x=>x.id!==r.id)}
-    }
-    return value
-   }
-   const [priorWindow]=await pairs(read,previousHead,source,r)
+   const priorWindow=await previousOverlay(get,head,source,r,install.parents[0].sha)
    priorFiles=new Map([...built.base,...overlay(Date.parse(priorWindow.created_at),source.scan)])
  }else{
    must(head!==control&&c.files.length===1&&c.files[0].filename===pointer&&c.files[0].status==='modified'&&
@@ -441,7 +474,7 @@ export async function run(mode,e,ports={}){
 
  const stable=async()=>{
   fresh()
-  const [m,g,list]=await Promise.all([get('git/ref/heads/main'),get('git/ref/heads/leaves-sandbox-guard-v1'),dispatchReceipt(get,head,run,operation)])
+  const [m,g,list]=await Promise.all([get('git/ref/heads/main'),get('git/ref/heads/leaves-sandbox-guard-v1'),dispatchReceipt(get,head,run,operation,r.created_at)])
   must(m.object?.sha===head&&g.object?.sha===expectedGuard&&list===receipt)
   fresh()
  }
@@ -461,7 +494,7 @@ export async function run(mode,e,ports={}){
  must(existing.total_count===0&&existing.artifacts.length===0)
  await stable()
  audit(files)
- must(await dispatchReceipt(get,head,run,operation)===receipt)
+ must(await dispatchReceipt(get,head,run,operation,r.created_at)===receipt)
  const found=await deliver(name,files,audit)
  must(Number(found.id)>18174207844&&found.archiveDigest!=='9cb10fab7f1c373d1a70a42427e4bb662e4141c90d7c43b8bc660f3e00ce4b95')
  must(valid(found.id)&&/^[a-f0-9]{64}$/.test(found.archiveDigest))
