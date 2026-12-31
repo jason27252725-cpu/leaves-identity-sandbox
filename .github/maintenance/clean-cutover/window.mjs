@@ -146,6 +146,12 @@ async function noWindow(get,row,head,operation,next){
 }
 async function history(get,head,operation,until,current){
  const rows=await runs(get,472244456,head)
+ if(until.expiredBoundary===true){
+  const last=rows.pop()
+  must(!current&&!until.retiring&&operation==='add'&&head==='343595b8f297c9c9e2dbe025b53a2970beae1f16'&&
+   last?.id===53051856925&&last.id===until.id&&last.status==='completed'&&last.conclusion==='failure'&&
+   last.created_at===until.created_at&&last.updated_at===until.updated_at&&last.display_title===until.display_title)
+ }
  if(current){
   const last=rows.pop()
   must(last?.id===until.id&&last.status==='in_progress'&&last.created_at===until.created_at&&
@@ -193,24 +199,42 @@ async function pairs(get,head,source,until,current=false){
  return [windows.at(-1),apps.at(-1)]
 }
 
+// Identify only the expired bytes we must replace. This run cannot issue a receipt.
 async function previousOverlay(get,head,source,r,parent){
- // This control follows the failed preflight on the installed parent.
- // Walk back only across the pinned parent to the last verified overlay.
- let pair=await pairs(get,head,source,r,true)
- if(!pair)pair=await pairs(get,parent,source,r)
- if(!pair){
-  const commit=await get('commits/'+parent)
-  must(commit.sha===parent&&commit.parents?.length===1&&commit.parents[0].sha==='4e3150ac11d40a21360ddf66fdcd76e059defc45')
-  pair=await pairs(get,commit.parents[0].sha,source,r)
- }
- must(pair)
- return pair[0]
+ const pair=await pairs(get,head,source,r,true)
+ if(pair)return pair[0]
+ const id=53051856925,key='actions/runs/'+id
+ const old=await get(key)
+ checkRun(old,String(id),parent,workflow,472244456)
+ const start=Date.parse(old.created_at),end=start+3300000
+ must(parent==='343595b8f297c9c9e2dbe025b53a2970beae1f16'&&old.id===id&&old.status==='completed'&&old.conclusion==='failure'&&
+  old.display_title==='53 add | '+parent+' | attempt 1'&&old.id<r.id&&end<Date.parse(r.created_at)&&
+  start<=Date.parse(old.updated_at)&&Date.parse(old.updated_at)<=Date.parse(r.created_at))
+ const [jobs,approvals,art]=await Promise.all(['/attempts/1/jobs','/approvals','/artifacts'].map(x=>get(key+x)))
+ approval(approvals)
+ must(jobs.total_count===2&&jobs.jobs.length===2&&jobs.jobs.every(j=>j.run_id===id&&j.head_sha===parent&&j.run_attempt===1&&j.status==='completed'))
+ const delivery=jobs.jobs.find(j=>j.name==='window'&&j.id===164276255755)
+ must(jobs.jobs.some(j=>j.name==='review'&&j.id===164275935579&&j.conclusion==='success')&&
+  delivery?.conclusion==='failure'&&delivery.steps.some(s=>s.number===4&&s.conclusion==='failure'&&s.name==='Deliver checked original login with or without the four review files'))
+ const item=art.artifacts[0]
+ must(art.total_count===1&&art.artifacts.length===1&&item.id===18365143070&&item.workflow_run.id===id&&
+  item.workflow_run.head_sha===parent&&item.name==='leaves-window-'+id+'-1'&&
+  item.digest==='sha256:4ba422628221340336837580156dd878ccd370a640f3036c2d51c302c82825d0')
+ // Compare the original review manifest, including its actual lifetime and control.
+ const {rows}=assemble(source,{operation:'add',run:String(id),start,control:parent})
+ must(sha(JSON.stringify([repo,environment,'add',parent,parent,guard,String(id),1,start,end,rows]))===
+  '489b859c39e573ad10734bd449e6782addb5bf939cfebc7522a06ca9f3246ab1')
+ // The predecessor chain must end immediately before this failed delivery.
+ // No extra app, active run or second attempt can be present.
+ const prior=await pairs(get,parent,source,{...old,expiredBoundary:true})
+ must(prior&&prior[0].id===52921117161&&prior[1].id===52921741937)
+ return old
 }
 function approval(rows){
  const a=rows[0]
  must(rows.length===1&&isOwner(a.user)&&a.state==='approved'&&a.environments.length===1&&a.environments[0].id===31826241560&&a.environments[0].name===environment)
 }
-async function publicCheck(files,send,run,retired,full){
+async function publicCheck(files,send,run,retired,full,priorFiles){
 
 
  const total=AbortSignal.timeout(70000), stop=new AbortController()
@@ -221,7 +245,13 @@ async function publicCheck(files,send,run,retired,full){
   let status='none',kind='transport'
   try{
    signal.throwIfAborted()
-   const response=await publicRead(send,url,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',signal})
+   // Retry only the known previous bytes of a changing overlay. Validate the final GET normally.
+   const old=path.startsWith(login)&&priorFiles?.get(path)
+   const changed=old&&(retired||!old.equals(files.get(path)))
+   const stale=changed?async res=>old.equals(Buffer.from(await res.clone().arrayBuffer())):undefined
+   let index=0
+   const read=changed?(u,o)=>send(u+'&post='+index++,o):send
+   const response=await publicRead(read,url,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',signal},stale)
    status=response.status
    kind=status===200?'content':'http'
    await validate(response)
@@ -286,7 +316,7 @@ export async function run(mode,e,ports={}){
  log('verified dispatch '+receipt)
  const source=lockedSource(head,ports.io)
  const install=adding?c:await get('commits/'+control)
- must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='c5ef569362de15b0a9d4b1075200c89542be7c30'&&
+ must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='343595b8f297c9c9e2dbe025b53a2970beae1f16'&&
   install.files.length===filesChanged.length&&new Set(install.files.map(x=>x.filename)).size===filesChanged.length&&
   install.files.every(x=>filesChanged.includes(x.filename)&&x.status==='modified'&&
     x.sha===gitId('blob',source.get(x.filename))))
@@ -547,7 +577,7 @@ export async function run(mode,e,ports={}){
    log('window diagnostic '+(categories.find(([,re])=>re.test(reason))?.[0]??'unspecified'))
   }
   if(status.status==='succeed'){
-   await publicCheck(files,send,run,!adding,true)
+   await publicCheck(files,send,run,!adding,true,priorFiles)
    log('verified public release '+operation+' '+rows.length+' (archive marker checked in archive)')
    await stable()
    return {digest,end,artifact:found.id,deployment:dep}

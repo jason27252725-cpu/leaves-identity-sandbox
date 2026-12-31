@@ -5,7 +5,7 @@ import {cutoverFingerprint,dispatchDigest} from './scope.mjs';
 import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 // Only public, credential-free GETs. The request budget includes both backoffs.
-export async function publicRead(send,url,options){
+export async function publicRead(send,url,options,previousCopy){
  const {signal}=options
  must((options.method??'GET')==='GET'&&options.redirect==='error'&&!options.headers&&!options.body&&
   (url.startsWith(origin)||url.startsWith('https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-site-router?sandbox_entry=')))
@@ -14,7 +14,7 @@ export async function publicRead(send,url,options){
   let delay=350*2**attempt
   try{
    const response=await send(url,{...options,credentials:'omit'})
-   if(attempt>=2||response.status!==503)return response
+   if(attempt>=2||(response.status!==503&&!(response.status===200&&previousCopy&&await previousCopy(response))))return response
    const after=response.headers.get('retry-after')
    if(after!==null){
     const floor=/^\d+$/.test(after)?Number(after)*1000:Date.parse(after)-Date.now()
@@ -114,7 +114,7 @@ async function checkProvenance(get,previous,scope){
  const o=original,base='actions/runs/'+o.run;
  const [r,jobs,list,commit]=await Promise.all([get(base),get(base+'/attempts/1/jobs'),
   get(base+'/artifacts?name=leaves-cutover-'+o.run+'-1'),get('git/commits/'+scope.workflowSha)]);
- must(commit.sha===scope.workflowSha&&commit.parents?.length===1&&commit.parents[0].sha==='c5ef569362de15b0a9d4b1075200c89542be7c30','CONTROL_PARENT');
+ must(commit.sha===scope.workflowSha&&commit.parents?.length===1&&commit.parents[0].sha==='343595b8f297c9c9e2dbe025b53a2970beae1f16','CONTROL_PARENT');
  must(String(r.id)===o.run&&r.run_attempt===1&&r.status==='completed'&&r.conclusion==='failure'&&
   r.repository?.full_name===repo&&r.head_branch==='main'&&r.event==='workflow_dispatch'&&r.path===file&&
   r.head_sha===o.workflow&&r.display_title==='Sandbox | first-clean-cutover | '+dispatchDigest(previous),'ORIGINAL_RUN');
