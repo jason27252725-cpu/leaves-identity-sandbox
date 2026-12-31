@@ -84,7 +84,7 @@ async function checkProvenance(get,previous,scope){
  const o=original,base='actions/runs/'+o.run;
  const [r,jobs,list,commit]=await Promise.all([get(base),get(base+'/attempts/1/jobs'),
   get(base+'/artifacts?name=leaves-cutover-'+o.run+'-1'),get('git/commits/'+scope.workflowSha)]);
- must(commit.sha===scope.workflowSha&&commit.parents?.length===1&&commit.parents[0].sha==='9881ae217d51d87eae0d1e2a3f9c06b9a66f02df','CONTROL_PARENT');
+ must(commit.sha===scope.workflowSha&&commit.parents?.length===1&&commit.parents[0].sha==='5fee359495969e7e02f586ca2ee65bd347f0e872','CONTROL_PARENT');
  must(String(r.id)===o.run&&r.run_attempt===1&&r.status==='completed'&&r.conclusion==='failure'&&
   r.repository?.full_name===repo&&r.head_branch==='main'&&r.event==='workflow_dispatch'&&r.path===file&&
   r.head_sha===o.workflow&&r.display_title==='Sandbox | first-clean-cutover | '+dispatchDigest(previous),'ORIGINAL_RUN');

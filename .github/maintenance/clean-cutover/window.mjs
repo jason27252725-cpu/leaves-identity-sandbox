@@ -22,7 +22,7 @@ const valid=x=>/^[1-9][0-9]{0,15}$/.test(x)&&Number.isSafeInteger(Number(x))
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 
 const root='.github/maintenance/clean-cutover/'
-const filesChanged=[workflow,script,root+'first.mjs']
+const filesChanged=[script,root+'first.mjs']
 const original='52589925621', originalHead='a3b39d5068df88abadc38e439664ac9b998a7474'
 const core='v29.53.05-auto.100017', task='sb-only-81-100015-100017-2c45a67c-250468511207'
 const routeHash='2c45a67c5e2774c890577f1a4f934dff6a827d0667e0530499bdd22640d78e7e'
@@ -137,27 +137,58 @@ function approval(rows){
 async function publicCheck(files,send,run,retired,full,replaceExpired=false){
  const pins={"index.html":"a19f3ce1f4098a8c416955c65b4a6a1e8fb08e477597a4091e0edeba9fcafc82","identity-client.mjs":"6455e2c21792b42cf1c163c5c5b8262f9b8892106f9bd7086d25f0df4c2182e2","ui.mjs":"83f16893d51b85ab3ded8cb907abea074620f9e71fc025fe173ce75e3e5bc03d","window.mjs":"334e9ed198d5233552ddd00e043a391ee7842697677eb2044521eacb182588a6"}
  const observed=[]
- const options={method:'GET',redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(12000)}
+ const total=AbortSignal.timeout(70000), stop=new AbortController()
+ const started=performance.now()
+ async function checked(path,url,validate){
+  const local=AbortSignal.timeout(12000)
+  const signal=AbortSignal.any([total,local,stop.signal])
+  let status='none',kind='transport'
+  try{
+   signal.throwIfAborted()
+   const response=await send(url,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',signal})
+   status=response.status
+   kind=status===200?'content':'http'
+   await validate(response)
+   signal.throwIfAborted()
+   if(performance.now()-started>=70000){kind='total-timeout';throw Error()}
+  }catch(e){
+   if(total.aborted)kind='total-timeout'
+   else if(local.aborted||e?.name==='TimeoutError')kind='request-timeout'
+   else if(e?.name==='AbortError')kind='abort'
+   const err=Error('PUBLIC_CHECK')
+   failures.set(err,['public:'+path,kind,status])
+   throw err
+  }
+ }
  const probe=async()=>{
   const nonce=crypto.randomUUID()
-  const r=await send('https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-site-router?sandbox_entry='+nonce,options)
-  must(r.status===200&&r.headers.get('x-leaves-request')===nonce&&/\bno-store\b/i.test(r.headers.get('cache-control')||''))
-  const result=await r.json()
-  must(Object.keys(result).sort().join()==='manifestHash,releaseId'&&result.releaseId===core&&result.manifestHash===routeHash)
+  await checked('router','https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-site-router?sandbox_entry='+nonce,async r=>{
+   must(r.status===200&&r.headers.get('x-leaves-request')===nonce&&/\bno-store\b/i.test(r.headers.get('cache-control')||''))
+   const result=await r.json()
+   must(Object.keys(result).sort().join()==='manifestHash,releaseId'&&result.releaseId===core&&result.manifestHash===routeHash)
+  })
  }
  await probe()
  // .nojekyll is an archive marker, not an address. Verify the homepage at its usual URL as well.
  const paths=[...files.keys()].filter(k=>k!=='.nojekyll'&&(full||k==='index.html'||k===pointer||k.startsWith(login)||k.endsWith('/site-manifest.json')||k.endsWith('/candidates/core/index.html')))
  paths.push('')
  if(retired)paths.push(...['index.html','identity-client.mjs','ui.mjs','window.mjs'].map(k=>login+k))
- for(let i=0;i<paths.length;i+=6)await Promise.all(paths.slice(i,i+6).map(async k=>{
-   const r=await send(origin+k+'?window='+run,options)
-   if(retired&&k.startsWith(login)){if(!replaceExpired){must(r.status===404);return}
-     if(r.status===404){observed.push(false);return}
-     must(r.status===200&&Date.now()>1798680990000&&sha(Buffer.from(await r.arrayBuffer()))===pins[k.slice(login.length)])
-     observed.push(true);return}
-   must(r.status===200&&files.get(k||'index.html').equals(Buffer.from(await r.arrayBuffer())))
- }))
+ for(let i=0;i<paths.length;i+=6){
+  try{
+   await Promise.all(paths.slice(i,i+6).map(k=>{
+    const label=k===''?'root':/^[a-zA-Z0-9_.\/-]{1,200}$/.test(k)&&!k.includes('..')?k:'asset-'+sha(k).slice(0,12)
+    return checked(label,origin+k+'?window='+run,async r=>{
+     if(retired&&k.startsWith(login)){
+      if(!replaceExpired){must(r.status===404);return}
+      if(r.status===404){observed.push(false);return}
+      must(r.status===200&&Date.now()>1798680990000&&sha(Buffer.from(await r.arrayBuffer()))===pins[k.slice(login.length)])
+      observed.push(true);return
+     }
+     must(r.status===200&&files.get(k||'index.html').equals(Buffer.from(await r.arrayBuffer())))
+    })
+   }))
+  }catch(err){stop.abort();throw err}
+ }
  if(replaceExpired)must(retired&&observed.length===4&&new Set(observed).size===1)
  await probe()
 }
@@ -182,7 +213,7 @@ export async function run(mode,e,ports={}){
  log('verified dispatch '+receipt)
  const source=lockedSource(head,ports.io)
  const install=adding?c:await get('commits/'+control)
- must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='9881ae217d51d87eae0d1e2a3f9c06b9a66f02df'&&
+ must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='5fee359495969e7e02f586ca2ee65bd347f0e872'&&
   install.files.length===filesChanged.length&&new Set(install.files.map(x=>x.filename)).size===filesChanged.length&&
   install.files.every(x=>filesChanged.includes(x.filename)&&x.status==='modified'&&
     x.sha===gitId('blob',source.get(x.filename))))
