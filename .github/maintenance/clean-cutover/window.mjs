@@ -120,23 +120,53 @@ function checkRun(w,run,head,path,flow){
       w.workflow_id===flow&&w.event==='workflow_dispatch'&&isOwner(w.actor)&&isOwner(w.triggering_actor)&&
       [w.repository,w.head_repository].every(x=>x?.id===1439891608&&x.full_name===repo))
 }
+async function runs(get,flow,head){
+ const page=await get('actions/workflows/'+flow+'/runs?event=workflow_dispatch&head_sha='+head+'&per_page=100')
+ must(Array.isArray(page.workflow_runs)&&page.total_count===page.workflow_runs.length)
+ const rows=page.workflow_runs.sort((a,b)=>a.id-b.id)
+ must(new Set(rows.map(x=>x.id)).size===rows.length)
+ for(const row of rows){
+  must(Number.isSafeInteger(row.id)&&Number.isFinite(Date.parse(row.created_at)))
+  checkRun(row,String(row.id),head,flow===472244456?workflow:appPath,flow)
+ }
+ return rows
+}
 async function dispatchReceipt(get,head,run,operation){
  const main=await get('git/ref/heads/main')
  must(main.object?.sha===head)
- const list=await get('actions/workflows/472244456/runs?event=workflow_dispatch&head_sha='+head+'&per_page=2')
- must(list.total_count===1&&list.workflow_runs.length===1)
- const current=list.workflow_runs[0]
- checkRun(current,run,head,workflow,472244456)
- must(current.display_title==='53 '+operation+' | '+head+' | attempt 1'&&current.status==='in_progress')
+ const rows=await runs(get,472244456,head),current=rows.pop()
+ must(current&&String(current.id)===run&&current.status==='in_progress'&&current.display_title==='53 '+operation+' | '+head+' | attempt 1')
+ must(operation==='add'||!rows.length)
+ for(const old of rows)must(old.status==='completed'&&old.conclusion==='success'&&Date.parse(old.created_at)+3300000<Date.parse(current.created_at))
  return ['sandbox-mirror',operation,head,run,'1'].join('/')
 }
+async function pairs(get,head,source,until){
+ const windows=await runs(get,472244456,head),apps=await runs(get,464896450,head)
+ must(windows.length>0&&windows.length===apps.length)
+ for(let i=0;i<windows.length;i++){
+  const w=windows[i],a=apps[i],next=windows[i+1]||until
+  must(w.id<a.id&&a.id<next.id&&w.status==='completed'&&w.conclusion==='success'&&
+   w.display_title==='53 add | '+head+' | attempt 1'&&a.status==='completed'&&
+   Date.parse(w.updated_at)<=Date.parse(a.created_at)&&Date.parse(a.updated_at)<=Date.parse(next.created_at))
+  const key='actions/runs/'+a.id
+  must(a.display_title==='Sandbox | first-clean-cutover | '+source.cases(String(a.id),head).dispatch)
+  if(i===apps.length-1&&until.retiring){must(a.conclusion==='success');continue}
+  must(Date.parse(w.created_at)+3300000<Date.parse(next.created_at)&&a.conclusion==='cancelled')
+  const jobs=await get(key+'/attempts/1/jobs'),list=jobs.jobs.filter(x=>x.name==='protected-cutover')
+  must(jobs.total_count===jobs.jobs.length&&list.length===1&&list[0].run_id===a.id&&list[0].run_attempt===1&&
+   list[0].head_sha===head&&list[0].conclusion==='cancelled'&&Array.isArray(list[0].steps)&&!list[0].steps.length)
+  must((await get(key+'/approvals')).length===0&&(await get(key+'/artifacts')).total_count===0)
+ }
+ return [windows.at(-1),apps.at(-1)]
+}
+
 function approval(rows){
  const a=rows[0]
  must(rows.length===1&&isOwner(a.user)&&a.state==='approved'&&a.environments.length===1&&a.environments[0].id===31826241560&&a.environments[0].name===environment)
 }
-async function publicCheck(files,send,run,retired,full,replaceExpired=false){
- const pins={"index.html":"a19f3ce1f4098a8c416955c65b4a6a1e8fb08e477597a4091e0edeba9fcafc82","identity-client.mjs":"6455e2c21792b42cf1c163c5c5b8262f9b8892106f9bd7086d25f0df4c2182e2","ui.mjs":"83f16893d51b85ab3ded8cb907abea074620f9e71fc025fe173ce75e3e5bc03d","window.mjs":"334e9ed198d5233552ddd00e043a391ee7842697677eb2044521eacb182588a6"}
- const observed=[]
+async function publicCheck(files,send,run,retired,full){
+
+
  const total=AbortSignal.timeout(70000), stop=new AbortController()
  const started=performance.now()
  async function checked(path,url,validate){
@@ -179,17 +209,14 @@ async function publicCheck(files,send,run,retired,full,replaceExpired=false){
     const label=k===''?'root':/^[a-zA-Z0-9_.\/-]{1,200}$/.test(k)&&!k.includes('..')?k:'asset-'+sha(k).slice(0,12)
     return checked(label,origin+k+'?window='+run,async r=>{
      if(retired&&k.startsWith(login)){
-      if(!replaceExpired){must(r.status===404);return}
-      if(r.status===404){observed.push(false);return}
-      must(r.status===200&&Date.now()>1798680990000&&sha(Buffer.from(await r.arrayBuffer()))===pins[k.slice(login.length)])
-      observed.push(true);return
+      must(r.status===404);return
      }
      must(r.status===200&&files.get(k||'index.html').equals(Buffer.from(await r.arrayBuffer())))
     })
    }))
   }catch(err){stop.abort();throw err}
  }
- if(replaceExpired)must(retired&&observed.length===4&&new Set(observed).size===1)
+
  await probe()
 }
 export async function run(mode,e,ports={}){
@@ -213,7 +240,7 @@ export async function run(mode,e,ports={}){
  log('verified dispatch '+receipt)
  const source=lockedSource(head,ports.io)
  const install=adding?c:await get('commits/'+control)
- must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='5fee359495969e7e02f586ca2ee65bd347f0e872'&&
+ must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='4e3150ac11d40a21360ddf66fdcd76e059defc45'&&
   install.files.length===filesChanged.length&&new Set(install.files.map(x=>x.filename)).size===filesChanged.length&&
   install.files.every(x=>filesChanged.includes(x.filename)&&x.status==='modified'&&
     x.sha===gitId('blob',source.get(x.filename))))
@@ -223,11 +250,6 @@ export async function run(mode,e,ports={}){
  const built=assemble(source,{operation,run,start,control})
  const {out:files,rows,audit}=built
  const installed=source.get(pointer)
- const fetchRuns=async(flow,ref)=>{
-   const list=await get('actions/workflows/'+flow+'/runs?event=workflow_dispatch&head_sha='+ref+'&per_page=2')
-   must(list.total_count===1&&list.workflow_runs.length===1)
-   return list.workflow_runs[0]
- }
  const priorPath='actions/runs/'+original
  const prev=await get(priorPath)
  checkRun(prev,original,originalHead,appPath,464896450)
@@ -244,10 +266,25 @@ export async function run(mode,e,ports={}){
    const old=(await get(priorPath+'/artifacts?name=leaves-cutover-'+original+'-1'))
    must(old.total_count===0&&Array.isArray(old.artifacts)&&old.artifacts.length===0)
    historicalPages53(selected[0])
+   const prevHead=install.parents[0].sha
+   const priorRuns=await runs(get,472244456,head)
+   const same=priorRuns.filter(x=>x.id!==r.id)
+   must(priorRuns.at(-1).id===r.id)
+   const previousHead=same.length?head:prevHead
+   const read=async key=>{
+    const value=await get(key)
+    if(key==='actions/workflows/472244456/runs?event=workflow_dispatch&head_sha='+head+'&per_page=100'){
+      must(value.workflow_runs.length===value.total_count&&value.workflow_runs.filter(x=>x.id===r.id).length===1)
+      return {...value,total_count:value.total_count-1,workflow_runs:value.workflow_runs.filter(x=>x.id!==r.id)}
+    }
+    return value
+   }
+   const [priorWindow]=await pairs(read,previousHead,source,r)
+   priorFiles=new Map([...built.base,...overlay(Date.parse(priorWindow.created_at),source.scan)])
  }else{
    must(head!==control&&c.files.length===1&&c.files[0].filename===pointer&&c.files[0].status==='modified'&&
     c.files[0].sha===gitId('blob',installed)&&installed.equals(files.get(pointer)))
-   const [open,done]=await Promise.all([fetchRuns(472244456,control),fetchRuns(464896450,control)])
+   const [open,done]=await pairs(get,control,source,{...r,retiring:true})
    checkRun(open,String(open.id),control,workflow,472244456)
    checkRun(done,String(done.id),control,appPath,464896450)
    must(+original<open.id&&open.id<done.id&&done.id<+run&&Date.parse(open.updated_at)<=Date.parse(done.created_at)&&Date.parse(done.updated_at)<=start)
@@ -404,13 +441,13 @@ export async function run(mode,e,ports={}){
 
  const stable=async()=>{
   fresh()
-  const [m,g,list]=await Promise.all([get('git/ref/heads/main'),get('git/ref/heads/leaves-sandbox-guard-v1'),fetchRuns(472244456,head)])
-  must(m.object?.sha===head&&g.object?.sha===expectedGuard&&String(list.id)===run&&list.run_attempt===1)
+  const [m,g,list]=await Promise.all([get('git/ref/heads/main'),get('git/ref/heads/leaves-sandbox-guard-v1'),dispatchReceipt(get,head,run,operation)])
+  must(m.object?.sha===head&&g.object?.sha===expectedGuard&&list===receipt)
   fresh()
  }
  await checkPrevious()
  await stable()
- await publicCheck(priorFiles,send,run,adding,true,adding)
+ await publicCheck(priorFiles,send,run,false,true)
  fresh()
  const digest=sha(JSON.stringify([repo,environment,operation,control,head,expectedGuard,run,1,start,end,rows]))
  if(mode==='review'){
