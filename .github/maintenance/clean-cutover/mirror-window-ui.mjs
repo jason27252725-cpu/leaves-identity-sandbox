@@ -25,8 +25,10 @@ export function maintenance(doc,win,net=globalThis.fetch){
  function expire(t){deadline=t;win.clearTimeout(timer);timer=win.setTimeout(close,Math.max(0,t-Date.now()))}
  const original=async()=>{
   check();
-  const r=await net(root+'window.mjs',{cache:'no-store',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(5000)});
-  must(r.ok&&(await r.text())==='export const windowSpec=Object.freeze('+JSON.stringify(windowSpec)+');\n');
+  let r,body;try{r=await net(root+'window.mjs',{cache:'no-store',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(5000)});
+  body=await r.text()}catch{throw {code53:'NETWORK'}}
+  if(!r.ok)throw {code53:'HTTP'};
+  if(body!=='export const windowSpec=Object.freeze('+JSON.stringify(windowSpec)+');\n')throw {code53:'MISMATCH'};
   check();
  };
  const send=async(action,payload={})=>{
@@ -54,7 +56,7 @@ export function maintenance(doc,win,net=globalThis.fetch){
   must(r.state==='AWAIT_OWNER');display('review',msg,'核對相符，開始本人驗證');
  }
  async function start(){
-  try{await original();expire(windowSpec.end);display('login','請用沙盒最高管理員身分登入。','登入並查原單')}catch{close()}
+  try{await original();expire(windowSpec.end);display('login','請用沙盒最高管理員身分登入。','登入並查原單')}catch(e){const why=win.top!==win.self?'FRAME':win.location.href!==root?'URL':!windowSpec.enabled?'CLOSED':Date.now()<windowSpec.start?'EARLY':Date.now()>=windowSpec.end?'EXPIRED':e?.code53||'CHECK';close('['+why+'] 登入前核對未通過。')}
  }
  async function act(){
   if(retired||busy||go.disabled||go.hidden)return;
