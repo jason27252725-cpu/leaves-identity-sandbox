@@ -9,10 +9,11 @@ run-name: "53 ${{ inputs.operation }} | ${{ github.sha }} | attempt ${{ github.r
         type: string
       operation:
         type: choice
-        description: 'Read-only diagnostic only, no deployment'
+        description: 'Review only this temporary overlay on the unchanged verified release'
         required: true
         options:
           - add
+          - retire
 permissions: {}
 concurrency:
   group: leaves-sandbox-preflight-only
@@ -29,6 +30,8 @@ jobs:
       contents: read
       actions: read
       pages: read
+    outputs:
+      digest: ${{ steps.check.outputs.digest }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -38,3 +41,27 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .github/maintenance/clean-cutover/window.mjs review
+  window:
+    needs: review
+    if: needs.review.outputs.digest != ''
+    environment:
+      name: leaves-sandbox-publisher
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      pages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - working-directory: .github/maintenance/clean-cutover
+        run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+      - name: Deliver checked original login with or without the four review files
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WINDOW_DIGEST: ${{ needs.review.outputs.digest }}
+        uses: ./.github/maintenance/clean-cutover

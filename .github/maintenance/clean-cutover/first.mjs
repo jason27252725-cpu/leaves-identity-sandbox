@@ -66,11 +66,25 @@ function requireJournal(value,fingerprint){
   p.fingerprint===o.fingerprint&&p.artifactId===o.artifact&&p.archiveDigest===o.archive&&p.deploymentId===o.deployment&&
   f?.fingerprint===fingerprint&&f.phase==='router-intent','ORIGINAL_RECEIPT');
 }
+// Step 4 of this immutable job returns success only after checking the private
+// Pages receipt. This is historical proof only; current bytes and journal
+// remain mandatory in the protected mirror before any Git write.
+export function historicalPages53(job){
+ const o=original;
+ must(job.id===o.job&&String(job.run_id)===o.run&&job.run_attempt===1&&
+  job.head_sha===o.workflow&&job.name==='protected-cutover'&&job.status==='completed'&&
+  job.conclusion==='failure'&&o.deployment===o.workflow,'ORIGINAL_JOB');
+ for(const [number,name,result] of [[4,'Verify exact protected case before any upload or deployment','success'],
+  [5,'Complete the approved sandbox mirror and revoke the App grants','failure']]){
+  const rows=job.steps.filter(x=>x.number===number||x.name===name);
+  must(rows.length===1&&rows[0].number===number&&rows[0].name===name&&rows[0].status==='completed'&&rows[0].conclusion===result,'ORIGINAL_STEPS');
+ }
+}
 async function checkProvenance(get,previous,scope){
  const o=original,base='actions/runs/'+o.run;
  const [r,jobs,list,commit]=await Promise.all([get(base),get(base+'/attempts/1/jobs'),
   get(base+'/artifacts?name=leaves-cutover-'+o.run+'-1'),get('git/commits/'+scope.workflowSha)]);
- must(commit.sha===scope.workflowSha&&commit.parents?.length===1&&commit.parents[0].sha==='9b61488e78e759bfffc65f9c3b56cedf38eadb93','CONTROL_PARENT');
+ must(commit.sha===scope.workflowSha&&commit.parents?.length===1&&commit.parents[0].sha==='9881ae217d51d87eae0d1e2a3f9c06b9a66f02df','CONTROL_PARENT');
  must(String(r.id)===o.run&&r.run_attempt===1&&r.status==='completed'&&r.conclusion==='failure'&&
   r.repository?.full_name===repo&&r.head_branch==='main'&&r.event==='workflow_dispatch'&&r.path===file&&
   r.head_sha===o.workflow&&r.display_title==='Sandbox | first-clean-cutover | '+dispatchDigest(previous),'ORIGINAL_RUN');
@@ -84,9 +98,7 @@ async function checkProvenance(get,previous,scope){
   must(rows.length===1&&rows[0].number===number&&rows[0].name===name&&rows[0].conclusion===result,'ORIGINAL_STEPS');
  }
  must(list.total_count===0&&Array.isArray(list.artifacts)&&list.artifacts.length===0,'ARCHIVE_CONFLICT');
- // Only the saved Pages ID from the original private receipt is allowed.
- const deployment=await get('pages/deployments/'+o.deployment);
- must(deployment.status==='succeed','ORIGINAL_PAGES');
+ historicalPages53(job);
  return true;
 }
 export async function openFirstCutoverPorts(review,env,io={}){
