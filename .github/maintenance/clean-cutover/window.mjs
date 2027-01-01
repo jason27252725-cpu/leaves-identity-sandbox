@@ -146,12 +146,6 @@ async function noWindow(get,row,head,operation,next){
 }
 async function history(get,head,operation,until,current){
  const rows=await runs(get,472244456,head)
- if(until.expiredBoundary===true){
-  const last=rows.pop()
-  must(!current&&!until.retiring&&operation==='add'&&head==='343595b8f297c9c9e2dbe025b53a2970beae1f16'&&
-   last?.id===53051856925&&last.id===until.id&&last.status==='completed'&&last.conclusion==='failure'&&
-   last.created_at===until.created_at&&last.updated_at===until.updated_at&&last.display_title===until.display_title)
- }
  if(current){
   const last=rows.pop()
   must(last?.id===until.id&&last.status==='in_progress'&&last.created_at===until.created_at&&
@@ -190,7 +184,25 @@ async function pairs(get,head,source,until,current=false){
   const key='actions/runs/'+a.id
   must(a.display_title==='Sandbox | first-clean-cutover | '+source.cases(String(a.id),head).dispatch)
   if(i===apps.length-1&&until.retiring){must(a.conclusion==='success');continue}
-  must(Date.parse(w.created_at)+3300000<Date.parse(next.created_at)&&a.conclusion==='cancelled')
+  must(Date.parse(w.created_at)+3300000<Date.parse(next.created_at))
+  if(a.conclusion==='failure'){
+   const [jobs,approved,art]=await Promise.all(['/attempts/1/jobs','/approvals','/artifacts'].map(x=>get(key+x)))
+   approval(approved)
+   must(art.total_count===0&&art.artifacts.length===0&&jobs.total_count===6&&jobs.jobs.length===6)
+   const expected=new Map([['origin','success'],['cutover-preflight','success'],['protected-cutover','failure'],['publishSandbox','skipped'],['inspect','skipped'],['Sandbox native receipt sb-check-73-100004-s50-01','skipped']])
+   for(const j of jobs.jobs){
+    must(j.run_id===a.id&&j.run_attempt===1&&j.head_sha===head&&j.status==='completed'&&expected.has(j.name)&&expected.get(j.name)===j.conclusion)
+    expected.delete(j.name)
+    if(j.name!=='protected-cutover')continue
+    for(const [number,name,conclusion] of [[4,'Verify exact protected case before any upload or deployment','failure'],[5,'Complete the approved sandbox mirror and revoke the App grants','skipped']]){
+     const hits=j.steps.filter(x=>x.number===number||x.name===name)
+     must(hits.length===1&&hits[0].number===number&&hits[0].name===name&&hits[0].status==='completed'&&hits[0].conclusion===conclusion)
+    }
+   }
+   must(!expected.size)
+   continue
+  }
+  must(a.conclusion==='cancelled')
   const jobs=await get(key+'/attempts/1/jobs'),list=jobs.jobs.filter(x=>x.name==='protected-cutover')
   must(jobs.total_count===jobs.jobs.length&&list.length===1&&list[0].run_id===a.id&&list[0].run_attempt===1&&
    list[0].head_sha===head&&list[0].conclusion==='cancelled'&&Array.isArray(list[0].steps)&&!list[0].steps.length)
@@ -199,36 +211,26 @@ async function pairs(get,head,source,until,current=false){
  return [windows.at(-1),apps.at(-1)]
 }
 
-// Identify only the expired bytes we must replace. This run cannot issue a receipt.
+// This identifies the last published overlay; it never authorizes a release.
 async function previousOverlay(get,head,source,r,parent){
  const pair=await pairs(get,head,source,r,true)
  if(pair)return pair[0]
- const id=53051856925,key='actions/runs/'+id
- const old=await get(key)
- checkRun(old,String(id),parent,workflow,472244456)
- const start=Date.parse(old.created_at),end=start+3300000
- must(parent==='343595b8f297c9c9e2dbe025b53a2970beae1f16'&&old.id===id&&old.status==='completed'&&old.conclusion==='failure'&&
-  old.display_title==='53 add | '+parent+' | attempt 1'&&old.id<r.id&&end<Date.parse(r.created_at)&&
-  start<=Date.parse(old.updated_at)&&Date.parse(old.updated_at)<=Date.parse(r.created_at))
+ const [w,a]=await pairs(get,parent,source,r)
+ must(w.id===53067624269&&a.id===53068376828&&Date.parse(w.created_at)===1798766055000)
+ const key='actions/runs/'+w.id
  const [jobs,approvals,art]=await Promise.all(['/attempts/1/jobs','/approvals','/artifacts'].map(x=>get(key+x)))
  approval(approvals)
- must(jobs.total_count===2&&jobs.jobs.length===2&&jobs.jobs.every(j=>j.run_id===id&&j.head_sha===parent&&j.run_attempt===1&&j.status==='completed'))
- const delivery=jobs.jobs.find(j=>j.name==='window'&&j.id===164276255755)
- must(jobs.jobs.some(j=>j.name==='review'&&j.id===164275935579&&j.conclusion==='success')&&
-  delivery?.conclusion==='failure'&&delivery.steps.some(s=>s.number===4&&s.conclusion==='failure'&&s.name==='Deliver checked original login with or without the four review files'))
+ must(jobs.total_count===2&&jobs.jobs.length===2&&jobs.jobs.every(j=>j.run_id===w.id&&j.head_sha===parent&&j.run_attempt===1&&j.status==='completed'&&j.conclusion==='success'))
+ must(jobs.jobs.some(j=>j.name==='review'&&j.id===164327384944)&&jobs.jobs.some(j=>j.name==='window'&&j.id===164327719487))
  const item=art.artifacts[0]
- must(art.total_count===1&&art.artifacts.length===1&&item.id===18365143070&&item.workflow_run.id===id&&
-  item.workflow_run.head_sha===parent&&item.name==='leaves-window-'+id+'-1'&&
-  item.digest==='sha256:4ba422628221340336837580156dd878ccd370a640f3036c2d51c302c82825d0')
- // Compare the original review manifest, including its actual lifetime and control.
- const {rows}=assemble(source,{operation:'add',run:String(id),start,control:parent})
- must(sha(JSON.stringify([repo,environment,'add',parent,parent,guard,String(id),1,start,end,rows]))===
-  '489b859c39e573ad10734bd449e6782addb5bf939cfebc7522a06ca9f3246ab1')
- // The predecessor chain must end immediately before this failed delivery.
- // No extra app, active run or second attempt can be present.
- const prior=await pairs(get,parent,source,{...old,expiredBoundary:true})
- must(prior&&prior[0].id===52921117161&&prior[1].id===52921741937)
- return old
+ must(art.total_count===1&&art.artifacts.length===1&&item.id===18372805752&&item.workflow_run.id===w.id&&
+  item.workflow_run.head_sha===parent&&item.name==='leaves-window-'+w.id+'-1'&&
+  item.digest==='sha256:b23b54e9793301d62f257b8b558074b752aad3c26ff59fdee85c8b35c515481f')
+ const start=Date.parse(w.created_at),end=start+3300000
+ const {rows}=assemble(source,{operation:'add',run:String(w.id),start,control:parent})
+ must(sha(JSON.stringify([repo,environment,'add',parent,parent,guard,String(w.id),1,start,end,rows]))===
+  '95d7eaa6c269e249e6507844d45b88f25afb2fe21cd33f3f57be25fef269f59a')
+ return w
 }
 function approval(rows){
  const a=rows[0]
@@ -316,7 +318,7 @@ export async function run(mode,e,ports={}){
  log('verified dispatch '+receipt)
  const source=lockedSource(head,ports.io)
  const install=adding?c:await get('commits/'+control)
- must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='343595b8f297c9c9e2dbe025b53a2970beae1f16'&&
+ must(install.sha===control&&install.parents?.length===1&&install.parents[0].sha==='7d11c078fdcf15b506314687a8ed41ac068bcd9e'&&
   install.files.length===filesChanged.length&&new Set(install.files.map(x=>x.filename)).size===filesChanged.length&&
   install.files.every(x=>filesChanged.includes(x.filename)&&x.status==='modified'&&
     x.sha===gitId('blob',source.get(x.filename))))
