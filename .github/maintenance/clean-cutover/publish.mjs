@@ -113,9 +113,12 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
   run:'51985441713',parent:'3dbe08c96d65e43ac4a8354c501a4d2a218ad0c7',
   stage:'0aa940f63edfce91e8378e8c8023ac179466519e',tree:'76f32ae0dd75d1a9f4ca4709510a3ba43294aaf0',
   guard:'400e897c88358582a03c11dd840e51a540f8526c'}
+ const retained=Object.freeze({"key":"82-100017-100019-240d9a96-61eb1a1fa47295a11299ea1b4b026378a15fefdc45d355ea723bf2513642baf3","job":"sb-only-82-100017-100019-240d9a96-21887a4ddefc","run":"53091570662","parent":"21887a4ddefc5bf32abec3f056cc44a1f56b08b0","stage":"2906be55ec8042b8b468a7723618647df8dfab1e","guard":"ddbbde5df38da53d01fbc4642632e38afcd33947","priorGuard":"933d8d3691ece4d615314e5f856da8cb149a07c1","root":"b28952ef8f54a9d98acb49ab2054bdae8ae53933","dir":"08c89cdde34b4d51e24d179ee2326b2bd5ce5599","prefix":["30c19ea50b9e99b65774a4f69620d05fcc1d214a","995cff622f988dc7a72ed3e7e9ba839a3aa9ed05","5eb61696831ae251b383f445b4be46a627b2ae38","08c89cdde34b4d51e24d179ee2326b2bd5ce5599","b28952ef8f54a9d98acb49ab2054bdae8ae53933","2906be55ec8042b8b468a7723618647df8dfab1e","ddbbde5df38da53d01fbc4642632e38afcd33947","ddbbde5df38da53d01fbc4642632e38afcd33947","2906be55ec8042b8b468a7723618647df8dfab1e"]})
+ const continuation=key===retained.key
+ if(continuation)ensure(!stageOnly&&validRun(run)&&run!==retained.run,'RECEIPT')
  const finish=key===source.key
  ensure(!stageOnly||!finish,'NO_OWNER_BINDING')
- const b=decode(key,finish?source.parent:head),end=Date.now()+540000
+ const b=decode(key,finish?source.parent:continuation?retained.parent:head),end=Date.now()+(continuation?1800000:540000)
  ensure(b.job!==saved.job,'ARCHIVED')
  const gitObject=(type,buf)=>createHash('sha1').update(type+' '+buf.length+'\0').update(buf).digest('hex')
  const file=(path,sha)=>({path,mode:'100644',type:'blob',sha})
@@ -137,6 +140,22 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
  const liveGuard=await ref(P.guard)
  const tip=await get('commits',b.parent),root=tip.tree.sha
  let guard=liveGuard,installTree
+ if(continuation){
+  const z=retained
+  const [tipNow,staged,g]=await Promise.all([head,z.stage,z.guard].map(s=>get('commits',s)))
+  ensure(liveGuard===z.guard&&b.job===z.job&&tipNow.parents.length===1&&tipNow.parents[0].sha===z.stage&&
+    staged.tree.sha===z.root&&staged.parents.length===1&&staged.parents[0].sha===b.parent&&
+    g.tree.sha===P.guardTree&&g.parents.length===2&&g.parents[0].sha===z.priorGuard&&g.parents[1].sha===z.stage&&g.message.startsWith('SB37 ["stage",'),'RECEIPT')
+  const v=JSON.parse(g.message.slice(5))
+  ensure(v.length===6&&v[1]===b.parent&&v[2]===z.stage&&hex(v[5])&&staged.message===b.job+' stage '+v[4],'RECEIPT')
+  installTree=tipNow.tree.sha
+  const [left,right]=await Promise.all([rows(z.root),rows(installTree)])
+  const retainedTree=t=>tree(t.filter(f=>f.path!=='.github'))
+  ensure(tree(left)===z.root&&tree(right)===installTree&&retainedTree(left)===retainedTree(right),'TREE')
+  const releases=await rows(await find(installTree,'site-releases'))
+  ensure(await find(releases.find(x=>x.path==='sandbox').sha,b.to)===z.dir,'TREE')
+  guard=z.priorGuard
+ }
  if(finish){
   ensure(validRun(run)&&run!==source.run&&liveGuard===source.guard,'RECEIPT')
   const previousInstall='dbbcae37b60d236c98031b4a66692ce2440c92f0'
@@ -182,7 +201,7 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
    ensure(!stageOnly&&!finish&&b.revision===x.revision&&b.from===x.from&&b.to>x.to&&b.key!==x.key&&run!==w.run&&
     g.sha===w.guard&&g.parents.length===2&&g.parents[0].sha===w.priorGuard&&g.parents[1].sha===w.stage&&
     g.message.startsWith('SB37 ["stage",')&&Array.isArray(mark)&&mark.length===6&&mark[1]===w.parent&&mark[2]===w.stage&&
-    hex(mark[5])&&tip.parents.length===1&&tip.parents[0].sha===w.stage&&head===tip.sha,'RECEIPT')
+    hex(mark[5])&&tip.parents.length===1&&tip.parents[0].sha===w.stage&&(continuation?retained.parent:head)===tip.sha,'RECEIPT')
    const [s,old]=await Promise.all([w.stage,w.priorGuard].map(k=>get('commits',k)))
    ensure(s.parents.length===1&&s.parents[0].sha===w.parent&&s.tree.sha===w.root&&s.message===x.job+' stage '+mark[4]&&
     old.tree.sha===P.guardTree&&old.parents.length===2&&old.parents[1].sha===w.parent&&old.message.startsWith('SB37 ["activate",')&&
@@ -355,7 +374,7 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
   const {prior,home}=base
   // The entry must be unchanged. This commit only mirrors an existing Router selection.
   ensure(H(await read(home))==='150fe54a1691d131c9e02a264245e4002a4aa54db175c603749647b172baac50','ENTRY')
-  const previousCommit=finish?source.stage:main,base_tree=finish?installTree:stageTree
+  const previousCommit=finish?source.stage:main,base_tree=finish||continuation?installTree:stageTree
   const record=json({schema:1,environment:'sandbox',releaseId:b.to,entry:entry(b.to),manifestHash:art.x.target,
    operationId:H(b.job+'/'+previousCommit),previousRootSha:home,previousCommit,previousReleaseId:b.from,
    createdAt:at,history:[...prior.history.slice(-49),{operation:'publish',releaseId:b.to,previousCommit,createdAt:at}]})
@@ -366,12 +385,12 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
  }
  await stable()
 
- for(let i=finish?9:0;i<(stageOnly?9:slots.length);i++){
+ for(let i=finish||continuation?9:0;i<(stageOnly?9:slots.length);i++){
   let msg
   while(Date.now()<end){
    msg=(await exchange({action:'take',key})).command
    if(msg)break
-   await sleep(1250)
+   await sleep(continuation&&i===9?4000:1250)
   }
   ensure(msg,'EXPIRED')
   const {digest,command:c}=msg
@@ -396,6 +415,17 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
   if(stageOnly)ensure(c.maintenanceStage===true,"HOLD")
   if(i===0){
    art=await prepare(c.spec,c.content,c.maintenanceApproval)
+   await stable();ready()
+  }
+  if(continuation&&i===9){
+   const s=c.spec,x=bind(s)
+   ensure(c.preparation===retained.run&&c.source===retained.stage&&c.install===head&&!s.maintenance&&
+    x.key===key&&x.job===b.job&&s.parent===b.parent&&x.base===base.prior.manifestHash&&
+    s.nextTree===retained.dir&&base.sb.find(t=>t.path===b.from)?.sha===s.oldTree,'FILE')
+   const blobs=await Promise.all(retained.prefix.slice(0,3).map(read))
+   ensure(blobs.every((buf,j)=>H(buf)===[x.core,x.pair,x.target][j]),'TREE')
+   stageSha=head
+   art={s,x,blobs}
    await stable();ready()
   }
   if(finish&&i===9){
@@ -442,7 +472,7 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
   }
   await exchange({action:'ack',key,slot:c.slot,digest,sha})
   if(!stageOnly&&!finish&&(i===8||i===13)){
-   ensure(!art.s.maintenance&&typeof deliver==='function','HOLD')
+   ensure(!art.s.maintenance&&typeof deliver==='function'&&(!continuation||i===13),'HOLD')
    if(i===8)stageSha=main
    await stable()
    await deliver({kind:i===8?'ordinary-stage':'ordinary-final',job:b.job,run,head,stageSha,sourceSha:main,current:i===8?base.prior:publicPointer,spec:art.s,blobs:art.blobs})
@@ -509,7 +539,7 @@ async function inspectWriter(jwt,initial){
     requireMatch(typeof grant?.token==='string'&&grant.token.length>0,'STOP_ISSUE_UNKNOWN')
     temporary=grant.token
     const remaining=Date.parse(grant.expires_at)-Date.now()
-    requireMatch(remaining>60000 && remaining<=3660000 &&
+    requireMatch(remaining>(e.RELEASE_BINDING==="82-100017-100019-240d9a96-61eb1a1fa47295a11299ea1b4b026378a15fefdc45d355ea723bf2513642baf3"?2100000:60000) && remaining<=3660000 &&
       same(grant.permissions,{metadata:'read',contents:'write'}) &&
       grant.repository_selection==='selected','STOP_PERMISSION')
     const access=await readOne('/installation/repositories?per_page=2',temporary)
