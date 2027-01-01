@@ -77,6 +77,34 @@ async function confirmInstall(jwt){
   requireMatch(matches(i)&&i.updated_at===all[0].updated_at,'STOP_INSTALL')
   return i.updated_at
 }
+// Injected into the offline copy of the ordinary Action only. No new external requests.
+function pagePair(){
+ const rows=[]
+ function check(ok){if(!ok)throw Error('RECEIPT')}
+ const oid=x=>typeof x==='string'&&/^[0-9a-f]{40}$/.test(x)
+ const num=x=>typeof x==='string'&&/^[1-9][0-9]{0,15}$/.test(x)&&Number.isSafeInteger(Number(x))
+ const hash=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x)
+ return {
+  note(x,kind,job,run,head){
+   check(rows.length<2&&kind===(rows.length?'ordinary-final':'ordinary-stage')&&x?.kind===kind&&
+    typeof job==='string'&&/^sb-only-[a-z0-9-]{1,145}$/.test(job)&&x.job===job&&num(run)&&x.run===run&&
+    x.attempt===1&&oid(head)&&x.sourceSha===head&&num(x.artifact)&&hash(x.archiveDigest)&&hash(x.output)&&
+    (num(x.deployment)||oid(x.deployment)))
+   if(rows.length){
+    const a=rows[0]
+    check(a.job===job&&a.run===run&&a.sourceSha!==head&&a.artifact!==x.artifact&&a.archiveDigest!==x.archiveDigest&&a.deployment!==x.deployment)
+   }
+   rows.push({kind,job,run,attempt:1,sourceSha:head,output:x.output,artifact:x.artifact,archiveDigest:x.archiveDigest,deployment:x.deployment})
+  },
+  line(git){
+   if(!rows.length)return ''
+   check(rows.length===2&&git.kind==='git-only'&&git.run===rows[1].run&&git.job===rows[1].job&&git.head===rows[1].sourceSha)
+   return 'LEAVES_PAGES_PAIR_V1 '+JSON.stringify(rows)
+  }
+ }
+}
+
+const pairCollector=pagePair()
 let gitReceipt
 import {gunzipSync,gzipSync} from 'node:zlib'
 const P={project:'gjeenpvcvcmfnwlvmriv',environment:'sandbox',repo:'jason27252725-cpu/leaves-identity-sandbox',branch:'main',guard:'leaves-sandbox-guard-v1',guardTree:'e05a5041fabc679616e24b4a1a33e27eea0bc78b',current:'site-publishing/current.json',manifest:'site-manifest.json',core:'candidates/core/index.html',pair:'src/modules/runtime/promotion-package.json',format:'leaves-sandbox-core-2'}
@@ -475,8 +503,9 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
    ensure(!art.s.maintenance&&typeof deliver==='function'&&(!continuation||i===13),'HOLD')
    if(i===8)stageSha=main
    await stable()
-   await deliver({kind:i===8?'ordinary-stage':'ordinary-final',job:b.job,run,head,stageSha,sourceSha:main,current:i===8?base.prior:publicPointer,spec:art.s,blobs:art.blobs})
+   const delivered=await deliver({kind:i===8?'ordinary-stage':'ordinary-final',job:b.job,run,head,stageSha,sourceSha:main,current:i===8?base.prior:publicPointer,spec:art.s,blobs:art.blobs})
    await stable()
+   if(!continuation)pairCollector.note(delivered,i===8?'ordinary-stage':'ordinary-final',b.job,run,main)
   }
  }
  await stable()
@@ -599,6 +628,8 @@ try {
   await check(signedIdentity())
 
   console.log(JSON.stringify(gitReceipt));console.log('GIT_RECEIPTS_CONFIRMED | GRANT_REVOKED | CHECK_ROUTE_AND_PAGES_SEPARATELY')
+  const pageLine=pairCollector.line(gitReceipt)
+  if(pageLine)console.log(pageLine)
 }catch(err){
   const reasons=['STOP_SIGNER','STOP_SIGNER_MISMATCH','STOP_APP','STOP_INSTALL','STOP_PERMISSION','STOP_SCOPE',
     'STOP_ISSUE_UNKNOWN','STOP_REVOKE_UNKNOWN','STOP_CHANGED','STOP_UNCONFIRMED']
