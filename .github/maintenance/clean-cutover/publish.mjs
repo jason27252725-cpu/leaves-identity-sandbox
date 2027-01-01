@@ -133,6 +133,7 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
  const ref=async name=>{const r=await git('ref/heads/'+name);ensure(r.ref==='refs/heads/'+name&&r.object.type==='commit'&&oid(r.object.sha),'REF');return r.object.sha}
  const tree=entries=>gitObject('tree',Buffer.concat(entries.map(x=>Buffer.concat([Buffer.from(x.mode.replace(/^0/,'')+' '+x.path+'\0'),Buffer.from(x.sha,'hex')]))))
  const swap=(items,name,id)=>tree(items.map(x=>x.path===name?{...x,sha:id}:x))
+ const closedStage=Object.freeze({"stage":"64fdb86a9778b8c71f74ed8b83b61d583715068f","guard":"933d8d3691ece4d615314e5f856da8cb149a07c1","parent":"262b37200c17e4c103604436f7aeb534f350baad","priorGuard":"a751f23c4ab47ac9ce6d2b39d92f7e12432a91b6","root":"fa71a8e63f4dae7a1f3fb85ab780845694b2309e","dir":"2fe89ae927432f82e74145a3f2a360797e0727f8","run":"53083172215","key":"82-100017-100018-1211e17a-447f26fe61f3c65941ae7c721f09005d83254a21d403040cd18f9692b5eacd32"})
  const liveGuard=await ref(P.guard)
  const tip=await get('commits',b.parent),root=tip.tree.sha
  let guard=liveGuard,installTree
@@ -175,6 +176,19 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
     b.from==='v29.53.05-auto.100005'&&b.to==='v29.53.05-auto.100006'&&b.key.startsWith(saved.key.slice(0,-64))&&
     prior.manifestHash===saved.base&&g.parents.length===2&&g.parents[0].sha===saved.prev&&g.parents[1].sha===saved.stage&&
     g.message.startsWith('SB37 ["stage","'+saved.parent+'","'+saved.stage+'",'),'ARCHIVE_PROOF')
+  }else if(guard===closedStage.guard){
+   // A failed publish never counts as an activation. Only its exact reviewed successor can proceed.
+   const w=closedStage,x=decode(w.key,w.parent),mark=JSON.parse(g.message.slice(5))
+   ensure(!stageOnly&&!finish&&b.revision===x.revision&&b.from===x.from&&b.to>x.to&&b.key!==x.key&&run!==w.run&&
+    g.sha===w.guard&&g.parents.length===2&&g.parents[0].sha===w.priorGuard&&g.parents[1].sha===w.stage&&
+    g.message.startsWith('SB37 ["stage",')&&Array.isArray(mark)&&mark.length===6&&mark[1]===w.parent&&mark[2]===w.stage&&
+    hex(mark[5])&&tip.parents.length===1&&tip.parents[0].sha===w.stage&&head===tip.sha,'RECEIPT')
+   const [s,old]=await Promise.all([w.stage,w.priorGuard].map(k=>get('commits',k)))
+   ensure(s.parents.length===1&&s.parents[0].sha===w.parent&&s.tree.sha===w.root&&s.message===x.job+' stage '+mark[4]&&
+    old.tree.sha===P.guardTree&&old.parents.length===2&&old.parents[1].sha===w.parent&&old.message.startsWith('SB37 ["activate",')&&
+    sb.find(v=>v.path===x.to)?.sha===w.dir,'ARCHIVE_PROOF')
+   const retain=entries=>tree(entries.filter(x=>x.path!=='.github'))
+   ensure(retain(a)===retain(await rows(w.root)),'ARCHIVE_PROOF')
   }else ensure(g.message.startsWith('SB37 ["activate",'),'RECEIPT')
   ensure(g.tree.sha===P.guardTree&&g.parents.length===2&&
    prior.environment==='sandbox'&&prior.releaseId===b.from&&prior.entry===entry(b.from)&&hex(prior.manifestHash),'BASE')
