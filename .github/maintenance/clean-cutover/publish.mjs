@@ -118,7 +118,7 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
  if(continuation)ensure(!stageOnly&&validRun(run)&&run!==retained.run,'RECEIPT')
  const finish=key===source.key
  ensure(!stageOnly||!finish,'NO_OWNER_BINDING')
- const b=decode(key,finish?source.parent:continuation?retained.parent:head),end=Date.now()+(continuation?1800000:540000)
+ const b=decode(key,finish?source.parent:continuation?retained.parent:head),end=Date.now()+(!stageOnly&&!finish?1800000:540000)
  ensure(b.job!==saved.job,'ARCHIVED')
  const gitObject=(type,buf)=>createHash('sha1').update(type+' '+buf.length+'\0').update(buf).digest('hex')
  const file=(path,sha)=>({path,mode:'100644',type:'blob',sha})
@@ -390,7 +390,7 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
   while(Date.now()<end){
    msg=(await exchange({action:'take',key})).command
    if(msg)break
-   await sleep(continuation&&i===9?4000:1250)
+   await sleep((!stageOnly&&!finish&&(i===0||i===9))?4000:1250)
   }
   ensure(msg,'EXPIRED')
   const {digest,command:c}=msg
@@ -539,7 +539,7 @@ async function inspectWriter(jwt,initial){
     requireMatch(typeof grant?.token==='string'&&grant.token.length>0,'STOP_ISSUE_UNKNOWN')
     temporary=grant.token
     const remaining=Date.parse(grant.expires_at)-Date.now()
-    requireMatch(remaining>(e.RELEASE_BINDING==="82-100017-100019-240d9a96-61eb1a1fa47295a11299ea1b4b026378a15fefdc45d355ea723bf2513642baf3"?2100000:60000) && remaining<=3660000 &&
+    requireMatch(remaining>(e.CHECK_MODE==='publish-sandbox'?2100000:60000) && remaining<=3660000 &&
       same(grant.permissions,{metadata:'read',contents:'write'}) &&
       grant.repository_selection==='selected','STOP_PERMISSION')
     const access=await readOne('/installation/repositories?per_page=2',temporary)

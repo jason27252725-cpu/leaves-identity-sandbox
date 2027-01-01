@@ -391,7 +391,7 @@ jobs:
       pages: write
       id-token: write
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.scope == 'publish-sandbox' && inputs.binding == '82-100017-100019-240d9a96-61eb1a1fa47295a11299ea1b4b026378a15fefdc45d355ea723bf2513642baf3' && 35 || 12 }}
+    timeout-minutes: ${{ inputs.scope == 'publish-sandbox' && 35 || 12 }}
     environment:
       name: leaves-sandbox-publisher
       deployment: false
