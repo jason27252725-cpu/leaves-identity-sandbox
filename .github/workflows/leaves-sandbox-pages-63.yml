@@ -1,0 +1,152 @@
+name: LEAVES sandbox Pages recovery 63
+'on':
+  push:
+    branches: [main]
+    paths: ['.github/workflows/leaves-sandbox-pages-63.yml']
+permissions: {}
+concurrency:
+  group: leaves-sandbox-preflight-only
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.repository == 'jason27252725-cpu/leaves-identity-sandbox' && github.repository_id == '1439891608' && github.actor_id == '250059375' && github.run_attempt == 1 && github.event.before == 'f7cebf6304f5ed98ae8eecabd8588d9996f34dc4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      archive: ${{ steps.tar.outputs.artifact-id }}
+      digest: ${{ steps.tar.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify original approval and reconstruct reviewed Pages tree
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {api,repo,origin,must} from './.github/maintenance/clean-cutover/delivery.mjs'
+          const env=process.env, parent='f7cebf6304f5ed98ae8eecabd8588d9996f34dc4', guard='561d219baed4ec25803a966a22f97d6f2ab27a7a'
+          const previous='2c45a67c5e2774c890577f1a4f934dff6a827d0667e0530499bdd22640d78e7e', target='240d9a9613b6b876475c6893b2cb6a474fa4f448420ed900e74d9f18127fb6d6', version='v29.53.05-auto.100019'
+          const router='https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-site-router?sandbox_entry='
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+          async function get(path) {
+           const internal=!path.startsWith('https://')
+           for(let i=0;i<3;i++){
+            const r=await fetch(internal?api+path:path,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),
+             headers:internal?{Authorization:'Bearer '+env.GITHUB_TOKEN,Accept:'application/vnd.github+json'}:{}})
+            if(r.status===200)return r.json()
+            must([502,503,504].includes(r.status)&&i<2,'READ_HTTP_'+r.status)
+            await sleep(1200*(i+1))
+           }
+          }
+          async function state(old){
+           const [m,g,r,p]=await Promise.all([get('git/ref/heads/main'),get('git/ref/heads/leaves-sandbox-guard-v1'),
+            get(router+crypto.randomUUID()),get(origin+'site-publishing/current.json?at='+crypto.randomUUID())])
+           must(m.object.sha===env.GITHUB_SHA&&g.object.sha===guard,'REF_CHANGED')
+           must(r.releaseId===version&&r.manifestHash===target,'ROUTER_CHANGED')
+           must(p.environment==='sandbox'&&p.releaseId===(old?'v29.53.05-auto.100017':version)&&p.manifestHash===(old?previous:target),'PAGES_CHANGED')
+          }
+          async function approval(id){
+           const a=await get('actions/runs/'+id+'/approvals')
+           must(a.length===1&&a[0].state==='approved'&&a[0].user.id===250059375&&a[0].user.login==='jason27252725-cpu'&&a[0].environments.length===1&&a[0].environments[0].id===31826241560&&a[0].environments[0].name==='leaves-sandbox-publisher','OWNER')
+          }
+          must(env.GITHUB_REPOSITORY===repo&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_RUN_ATTEMPT==='1'&&env.GITHUB_EVENT_NAME==='push'&&env.GITHUB_ACTOR_ID==='250059375'&&env.GITHUB_TRIGGERING_ACTOR==='jason27252725-cpu','SOURCE')
+          import {execFileSync} from 'node:child_process'
+          import {readRelease,blob,buildSnapshot,matcher,createArchive} from './.github/maintenance/clean-cutover/delivery.mjs'
+          import {copyReviewedFiles,sha} from './.github/maintenance/clean-cutover/pages-reviewed-artifact.mjs'
+          const git=(...args)=>execFileSync('git',args).toString().trim()
+          must(git('rev-parse','HEAD')===env.GITHUB_SHA&&git('rev-parse','HEAD^')===parent&&git('diff','--name-only',parent,'HEAD')==='.github/workflows/leaves-sandbox-pages-63.yml','DIFF')
+          const prior=await get('actions/runs/53139246963')
+          must(prior.id===53139246963&&prior.run_attempt===1&&prior.conclusion==='failure'&&prior.head_sha==='f6be3e878e5e6776381a1200291451a822065aac'&&prior.workflow_id===464896450&&prior.repository.id===1439891608&&prior.head_branch==='main'&&prior.actor.id===250059375,'SOURCE_RUN')
+          await approval(prior.id)
+          await state(true)
+          const raw=blob(parent,'site-publishing/current.json'),current=JSON.parse(raw)
+          must(sha(raw)==='eb208225f496728e574ff0c5b062d5a533bbe5d7462e7940e953a074b88c1be4'&&current.releaseId===version&&current.manifestHash===target,'POINTER')
+          const files=readRelease(parent,version,'08c89cdde34b4d51e24d179ee2326b2bd5ce5599')
+          const {handle}=buildSnapshot({kind:'ordinary-final',job:'sb-only-82-100017-100019-240d9a96-21887a4ddefc',run:String(prior.id),sourceSha:parent,current,home:blob(parent,'index.html'),releases:new Map([[version,files]])},matcher())
+          must(handle.digest==='44d69d498ad899dbe0296a6015f1e5ceb4d9ef28f895063d72dd0d64b97eaefd'&&copyReviewedFiles(handle).size===187,'INVENTORY')
+          console.log('VERIFIED_187',handle.digest)
+          createArchive(handle,env.RUNNER_TEMP)
+          NODE
+      - name: Upload only the reviewed archive
+        id: tar
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: leaves-sandbox-repair-63
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 1
+  pages:
+    needs: review
+    if: github.run_attempt == 1 && github.actor_id == '250059375'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: leaves-sandbox-publisher
+      deployment: false
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check fresh owner approval, refs and artifact
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ARCHIVE_ID: ${{ needs.review.outputs.archive }}
+          ARCHIVE_DIGEST: ${{ needs.review.outputs.digest }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {api,repo,origin,must} from './.github/maintenance/clean-cutover/delivery.mjs'
+          const env=process.env, parent='f7cebf6304f5ed98ae8eecabd8588d9996f34dc4', guard='561d219baed4ec25803a966a22f97d6f2ab27a7a'
+          const previous='2c45a67c5e2774c890577f1a4f934dff6a827d0667e0530499bdd22640d78e7e', target='240d9a9613b6b876475c6893b2cb6a474fa4f448420ed900e74d9f18127fb6d6', version='v29.53.05-auto.100019'
+          const router='https://gjeenpvcvcmfnwlvmriv.supabase.co/functions/v1/leaves-site-router?sandbox_entry='
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+          async function get(path) {
+           const internal=!path.startsWith('https://')
+           for(let i=0;i<3;i++){
+            const r=await fetch(internal?api+path:path,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),
+             headers:internal?{Authorization:'Bearer '+env.GITHUB_TOKEN,Accept:'application/vnd.github+json'}:{}})
+            if(r.status===200)return r.json()
+            must([502,503,504].includes(r.status)&&i<2,'READ_HTTP_'+r.status)
+            await sleep(1200*(i+1))
+           }
+          }
+          async function state(old){
+           const [m,g,r,p]=await Promise.all([get('git/ref/heads/main'),get('git/ref/heads/leaves-sandbox-guard-v1'),
+            get(router+crypto.randomUUID()),get(origin+'site-publishing/current.json?at='+crypto.randomUUID())])
+           must(m.object.sha===env.GITHUB_SHA&&g.object.sha===guard,'REF_CHANGED')
+           must(r.releaseId===version&&r.manifestHash===target,'ROUTER_CHANGED')
+           must(p.environment==='sandbox'&&p.releaseId===(old?'v29.53.05-auto.100017':version)&&p.manifestHash===(old?previous:target),'PAGES_CHANGED')
+          }
+          async function approval(id){
+           const a=await get('actions/runs/'+id+'/approvals')
+           must(a.length===1&&a[0].state==='approved'&&a[0].user.id===250059375&&a[0].user.login==='jason27252725-cpu'&&a[0].environments.length===1&&a[0].environments[0].id===31826241560&&a[0].environments[0].name==='leaves-sandbox-publisher','OWNER')
+          }
+          must(env.GITHUB_REPOSITORY===repo&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_RUN_ATTEMPT==='1'&&env.GITHUB_EVENT_NAME==='push'&&env.GITHUB_ACTOR_ID==='250059375'&&env.GITHUB_TRIGGERING_ACTOR==='jason27252725-cpu','SOURCE')
+          await approval(env.GITHUB_RUN_ID)
+          let ready=false
+          for(let i=0;i<6;i++){
+           const list=await get('actions/runs/'+env.GITHUB_RUN_ID+'/artifacts?name=leaves-sandbox-repair-63')
+           if(list.total_count===0&&list.artifacts.length===0){await sleep(2000);continue}
+           const a=list.artifacts[0]
+           must(list.total_count===1&&list.artifacts.length===1&&a.name==='leaves-sandbox-repair-63'&&!a.expired&&a.workflow_run.id===Number(env.GITHUB_RUN_ID)&&a.workflow_run.head_sha===env.GITHUB_SHA&&String(a.id)===env.ARCHIVE_ID&&/^[a-f0-9]{64}$/.test(env.ARCHIVE_DIGEST)&&a.digest==='sha256:'+env.ARCHIVE_DIGEST,'ARCHIVE')
+           ready=true;break
+          }
+          must(ready,'NO_ARTIFACT')
+          await state(true)
+          console.log('OWNER_AND_ARTIFACT_CONFIRMED')
+          NODE
+      - name: Deploy verified sandbox Pages only
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
+        with:
+          artifact_name: leaves-sandbox-repair-63
+          timeout: 360000
