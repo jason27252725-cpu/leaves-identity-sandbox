@@ -113,10 +113,18 @@ export async function publishDaily(stage,{env,load,scan,send=fetch,upload=delive
  const staged=kind==='ordinary-stage',from=s.ids[1],to=s.ids[2],base=s.hashes[1],target=s.hashes[2];
  must(staged||kind==='ordinary-final');
  const key=[s.revision,from.split('.').at(-1),to.split('.').at(-1),target.slice(0,8),sha(JSON.stringify(s))].join('-');
+ const resumed=stage.resume!==undefined
+ if(resumed){
+  const {prefix,preparation,digest}=stage.resume
+  must(!staged&&numeric(preparation)&&preparation!==run&&head===stage.stageSha&&sourceSha!==head&&oid(s.parent)&&s.parent!==head&&
+    Array.isArray(prefix)&&prefix.length===9&&prefix.every(oid)&&sha(JSON.stringify(prefix))===digest&&
+    prefix[3]===s.nextTree&&prefix[5]===prefix[8]&&prefix[6]===prefix[7]&&
+    blobs.length===3&&blobs.every((buf,i)=>gitId("blob",buf)===prefix[i]),"RECEIPT")
+ }
  const continuation=key==="82-100017-100019-240d9a96-61eb1a1fa47295a11299ea1b4b026378a15fefdc45d355ea723bf2513642baf3"
  if(continuation)must(!staged&&run!=='53091570662'&&head===stage.stageSha&&s.parent==='21887a4ddefc5bf32abec3f056cc44a1f56b08b0'&&s.nextTree==='08c89cdde34b4d51e24d179ee2326b2bd5ce5599'&&job==='sb-only-82-100017-100019-240d9a96-21887a4ddefc')
  must(env.GITHUB_JOB==='publishSandbox'&&env.GITHUB_RUN_ATTEMPT==='1'&&env.GITHUB_RUN_ID===run&&env.GITHUB_SHA===head&&
-   env.GITHUB_REPOSITORY===repo&&env.GITHUB_WORKFLOW_SHA===head&&env.RELEASE_BINDING===key&&numeric(run)&&!s.maintenance&&(continuation||s.parent===head)&&
+   env.GITHUB_REPOSITORY===repo&&env.GITHUB_WORKFLOW_SHA===head&&env.RELEASE_BINDING===key&&numeric(run)&&!s.maintenance&&(continuation||resumed||s.parent===head)&&
    job==='sb-only-'+key.slice(0,-65)+'-'+s.parent.slice(0,12)&&oid(sourceSha)&&ver(from)&&ver(to)&&to>from&&s.ids[0]==='sandbox');
  must(current.releaseId===(staged?from:to)&&current.manifestHash===(staged?base:target)&&
   (staged||current.previousReleaseId===from&&current.previousCommit===stage.stageSha&&current.operationId===sha(job+'/'+stage.stageSha)));

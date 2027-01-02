@@ -141,13 +141,6 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
   run:'51985441713',parent:'3dbe08c96d65e43ac4a8354c501a4d2a218ad0c7',
   stage:'0aa940f63edfce91e8378e8c8023ac179466519e',tree:'76f32ae0dd75d1a9f4ca4709510a3ba43294aaf0',
   guard:'400e897c88358582a03c11dd840e51a540f8526c'}
- const retained=Object.freeze({"key":"82-100017-100019-240d9a96-61eb1a1fa47295a11299ea1b4b026378a15fefdc45d355ea723bf2513642baf3","job":"sb-only-82-100017-100019-240d9a96-21887a4ddefc","run":"53091570662","parent":"21887a4ddefc5bf32abec3f056cc44a1f56b08b0","stage":"2906be55ec8042b8b468a7723618647df8dfab1e","guard":"ddbbde5df38da53d01fbc4642632e38afcd33947","priorGuard":"933d8d3691ece4d615314e5f856da8cb149a07c1","root":"b28952ef8f54a9d98acb49ab2054bdae8ae53933","dir":"08c89cdde34b4d51e24d179ee2326b2bd5ce5599","prefix":["30c19ea50b9e99b65774a4f69620d05fcc1d214a","995cff622f988dc7a72ed3e7e9ba839a3aa9ed05","5eb61696831ae251b383f445b4be46a627b2ae38","08c89cdde34b4d51e24d179ee2326b2bd5ce5599","b28952ef8f54a9d98acb49ab2054bdae8ae53933","2906be55ec8042b8b468a7723618647df8dfab1e","ddbbde5df38da53d01fbc4642632e38afcd33947","ddbbde5df38da53d01fbc4642632e38afcd33947","2906be55ec8042b8b468a7723618647df8dfab1e"]})
- const continuation=key===retained.key
- if(continuation)ensure(!stageOnly&&validRun(run)&&run!==retained.run,'RECEIPT')
- const finish=key===source.key
- ensure(!stageOnly||!finish,'NO_OWNER_BINDING')
- const b=decode(key,finish?source.parent:continuation?retained.parent:head),end=Date.now()+(!stageOnly&&!finish?1800000:540000)
- ensure(b.job!==saved.job,'ARCHIVED')
  const gitObject=(type,buf)=>createHash('sha1').update(type+' '+buf.length+'\0').update(buf).digest('hex')
  const file=(path,sha)=>({path,mode:'100644',type:'blob',sha})
  const blob=bytes=>gitObject('blob',bytes)
@@ -166,12 +159,30 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
  const swap=(items,name,id)=>tree(items.map(x=>x.path===name?{...x,sha:id}:x))
  const closedStage=Object.freeze({"stage":"64fdb86a9778b8c71f74ed8b83b61d583715068f","guard":"933d8d3691ece4d615314e5f856da8cb149a07c1","parent":"262b37200c17e4c103604436f7aeb534f350baad","priorGuard":"a751f23c4ab47ac9ce6d2b39d92f7e12432a91b6","root":"fa71a8e63f4dae7a1f3fb85ab780845694b2309e","dir":"2fe89ae927432f82e74145a3f2a360797e0727f8","run":"53083172215","key":"82-100017-100018-1211e17a-447f26fe61f3c65941ae7c721f09005d83254a21d403040cd18f9692b5eacd32"})
  const liveGuard=await ref(P.guard)
+ const legacy=Object.freeze({"key":"82-100017-100019-240d9a96-61eb1a1fa47295a11299ea1b4b026378a15fefdc45d355ea723bf2513642baf3","job":"sb-only-82-100017-100019-240d9a96-21887a4ddefc","run":"53091570662","parent":"21887a4ddefc5bf32abec3f056cc44a1f56b08b0","stage":"2906be55ec8042b8b468a7723618647df8dfab1e","guard":"ddbbde5df38da53d01fbc4642632e38afcd33947","priorGuard":"933d8d3691ece4d615314e5f856da8cb149a07c1","root":"b28952ef8f54a9d98acb49ab2054bdae8ae53933","dir":"08c89cdde34b4d51e24d179ee2326b2bd5ce5599","prefix":["30c19ea50b9e99b65774a4f69620d05fcc1d214a","995cff622f988dc7a72ed3e7e9ba839a3aa9ed05","5eb61696831ae251b383f445b4be46a627b2ae38","08c89cdde34b4d51e24d179ee2326b2bd5ce5599","b28952ef8f54a9d98acb49ab2054bdae8ae53933","2906be55ec8042b8b468a7723618647df8dfab1e","ddbbde5df38da53d01fbc4642632e38afcd33947","ddbbde5df38da53d01fbc4642632e38afcd33947","2906be55ec8042b8b468a7723618647df8dfab1e"]})
+ let retained=key===legacy.key?legacy:null
+ if(!retained&&!stageOnly&&key!==source.key&&![closedStage.guard,saved.guard].includes(liveGuard)){
+  const anchor=await get('commits',liveGuard)
+  if(anchor.message.startsWith('SB37 ["stage",')){
+   const v=JSON.parse(anchor.message.slice(5))
+   ensure(Array.isArray(v)&&v.length===6&&oid(v[1])&&oid(v[2])&&anchor.parents.length===2,'RECEIPT')
+   const stage=await get('commits',v[2]),root=stage.tree.sha
+   const dir=await find(await find(await find(root,'site-releases'),'sandbox'),decode(key,v[1]).to)
+   retained={dynamic:true,key,parent:v[1],stage:v[2],root,dir,guard:liveGuard,priorGuard:anchor.parents[0].sha,job:decode(key,v[1]).job}
+  }
+ }
+ const continuation=!!retained&&key===retained.key
+ if(continuation)ensure(!stageOnly&&validRun(run)&&run!==retained.run,'RECEIPT')
+ const finish=key===source.key
+ ensure(!stageOnly||!finish,'NO_OWNER_BINDING')
+ const b=decode(key,finish?source.parent:continuation?retained.parent:head),end=Date.now()+(!stageOnly&&!finish?1800000:540000)
+ ensure(b.job!==saved.job,'ARCHIVED')
  const tip=await get('commits',b.parent),root=tip.tree.sha
  let guard=liveGuard,installTree
  if(continuation){
   const z=retained
   const [tipNow,staged,g]=await Promise.all([head,z.stage,z.guard].map(s=>get('commits',s)))
-  ensure(liveGuard===z.guard&&b.job===z.job&&tipNow.parents.length===1&&tipNow.parents[0].sha===z.stage&&
+  ensure(liveGuard===z.guard&&b.job===z.job&&(z.dynamic&&head===z.stage||tipNow.parents.length===1&&tipNow.parents[0].sha===z.stage)&&
     staged.tree.sha===z.root&&staged.parents.length===1&&staged.parents[0].sha===b.parent&&
     g.tree.sha===P.guardTree&&g.parents.length===2&&g.parents[0].sha===z.priorGuard&&g.parents[1].sha===z.stage&&g.message.startsWith('SB37 ["stage",'),'RECEIPT')
   const v=JSON.parse(g.message.slice(5))
@@ -416,7 +427,7 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
  for(let i=finish||continuation?9:0;i<(stageOnly?9:slots.length);i++){
   let msg
   while(Date.now()<end){
-   msg=(await exchange({action:'take',key})).command
+   msg=(await exchange({...(retained?.dynamic?{parent:b.parent}:{}),action:'take',key})).command
    if(msg)break
    await sleep((!stageOnly&&!finish&&(i===0||i===9))?4000:1250)
   }
@@ -447,6 +458,14 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
   }
   if(continuation&&i===9){
    const s=c.spec,x=bind(s)
+   if(retained.dynamic){
+    ensure(validRun(c.preparation)&&c.preparation!==run&&hex(c.prefix)&&hex(c.principal),'RECEIPT')
+    const locate=async path=>{let node=retained.dir;for(const part of path.split('/'))node=await find(node,part);return node}
+    const files=await Promise.all([P.core,P.pair,P.manifest].map(locate))
+    retained.prefix=[...files,retained.dir,retained.root,retained.stage,retained.guard,retained.guard,retained.stage]
+    ensure(c.prefix===H(JSON.stringify(retained.prefix)),'RECEIPT')
+    retained.run=c.preparation
+   }
    ensure(c.preparation===retained.run&&c.source===retained.stage&&c.install===head&&!s.maintenance&&
     x.key===key&&x.job===b.job&&s.parent===b.parent&&x.base===base.prior.manifestHash&&
     s.nextTree===retained.dir&&base.sb.find(t=>t.path===b.from)?.sha===s.oldTree,'FILE')
@@ -498,12 +517,12 @@ async function handleRelease({key,head,run,git,exchange,sleep,deliver,stageOnly=
    if(isGuard)lock=expected;else main=expected
    sha=expected
   }
-  await exchange({action:'ack',key,slot:c.slot,digest,sha})
+  await exchange({...(retained?.dynamic?{parent:b.parent}:{}),action:'ack',key,slot:c.slot,digest,sha})
   if(!stageOnly&&!finish&&(i===8||i===13)){
    ensure(!art.s.maintenance&&typeof deliver==='function'&&(!continuation||i===13),'HOLD')
    if(i===8)stageSha=main
    await stable()
-   const delivered=await deliver({kind:i===8?'ordinary-stage':'ordinary-final',job:b.job,run,head,stageSha,sourceSha:main,current:i===8?base.prior:publicPointer,spec:art.s,blobs:art.blobs})
+   const delivered=await deliver({...(retained?.dynamic?{resume:{prefix:retained.prefix,digest:H(JSON.stringify(retained.prefix)),preparation:retained.run}}:{}),kind:i===8?'ordinary-stage':'ordinary-final',job:b.job,run,head,stageSha,sourceSha:main,current:i===8?base.prior:publicPointer,spec:art.s,blobs:art.blobs})
    await stable()
    if(!continuation)pairCollector.note(delivered,i===8?'ordinary-stage':'ordinary-final',b.job,run,main)
   }
